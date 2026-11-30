@@ -8,12 +8,12 @@ project (see ALGORITHM.md §4.4). Two internal fit helpers back the units — th
 differ only because the whole-chromosome one-h estimand supports extra outputs:
   * `_fit_unit_chrom`   — --unit chrom: a single h over the whole chromosome
         (selfing / inbred / F0 pools, e.g. SEEDMIX). The only unit that supports
-        --h-only and --emit-af-se. (Deprecated alias: --block-mode global.)
+        --h-only. (Deprecated alias: --block-mode global.)
   * `_fit_unit_blocks`  — --unit {ld,bp,tsv}: an independent h per block, LOCAL-ONLY
         (no anchor prior, no fallback → thin/empty blocks give NaN AF, no smoothing),
         projected per block. `ld` = r²-LD CompleteLDPartition blocks (production);
         `bp` = fixed --window-bp windows; `tsv` = explicit --blocks-tsv. (Deprecated
-        alias: --block-mode window → bp.) Pass --no-local-only for the legacy
+        alias: --block-mode window → bp.) Pass --smooth-windows for the legacy
         anchored+smoothed "star2" recipe.
 
 Memory note: instead of loading the genome-wide kmer_pa matrix (~74 GB dense
@@ -191,14 +191,12 @@ def _project_with_called_mask(var_pa_chrom, h, idx):
 
 
 def _fit_unit_chrom(chrom, kmer_pa_prefix, var_pa, var_meta, reads_input, threads,
-                         em_max_iter=200, kmer_weight="uniform", kmer_db=None,
+                         em_max_iter=200, kmer_db=None,
                          hash_size="3G", h_only=False, max_kmer_cov_mult=0.0,
                          emit_af_se=False, af_id_floor=0.0, normalize="per_founder",
                          haploblock_eps=0.0):
     """Fit --unit chrom: one founder mixture h over the whole chromosome + AF
     projection. (Also reached via the deprecated --block-mode global alias.)
-
-    kmer_weight: "uniform" (ω_k=1, MLE) or "inv_mb" (ω_k=1/m_b per-bubble
     de-replication; m_b = #k-mers sharing the k-mer's bubble_id).
     kmer_db: optional prebuilt Jellyfish DB (count-once path; see
     _count_and_load_kmer_pa_dense).
@@ -215,12 +213,7 @@ def _fit_unit_chrom(chrom, kmer_pa_prefix, var_pa, var_meta, reads_input, thread
     if kmer_pa_dense is None:
         return None, None, None, None, 0.0, None
 
-    # Per-k-mer weight ω_k = 1/m_b (or uniform) — computed over ALL k-mers first.
     omega_full = None
-    if kmer_weight == "inv_mb":
-        bid = np.asarray(meta["bubble_id"]).astype(np.int64)
-        m_b = np.bincount(bid)[bid].astype(np.float32)        # #k-mers per bubble
-        omega_full = (1.0 / m_b).astype(np.float32)
     # per_founder normalizer over the FULL panel (all k-mers, incl. c_k=0) — must be
     # computed BEFORE the nonzero filter so it is not conditioned on which k-mers got
     # reads this run (that survivorship bias reintroduces founder collapse). See em_solver.
@@ -246,10 +239,7 @@ def _fit_unit_chrom(chrom, kmer_pa_prefix, var_pa, var_meta, reads_input, thread
     del kmer_pa_dense
     gc.collect()
 
-    omega = None if omega_full is None else omega_full[nz]
-    if omega is not None:
-        print(f"  [{chrom}] ω_k=1/m_b weighting: m_b median={np.median(1.0/omega):.0f} "
-              f"max={(1.0/omega).max():.0f}", flush=True)
+    omega = None
 
     t = time.time()
     h_c = None
@@ -345,7 +335,7 @@ def _fit_unit_blocks(chrom, kmer_pa_prefix, var_pa, var_meta, reads_input, threa
                          hmm_smooth_passes=5,
                          hmm_smooth_alpha=0.5,
                          hmm_smooth_recomb_rate=4e-8,
-                         kmer_weight="uniform", kmer_db=None, hash_size="3G",
+                          kmer_db=None, hash_size="3G",
                          blocks_tsv=None, min_kmers_per_block=200,
                          local_only=True, max_kmer_cov_mult=0.0, normalize="per_founder",
                          haploblock_eps=0.0):
@@ -403,13 +393,7 @@ def _fit_unit_blocks(chrom, kmer_pa_prefix, var_pa, var_meta, reads_input, threa
     kmer_block = assign_kmers_to_blocks(bubble_id, bubble_chrom,
                                         bubble_start, bubble_end, blocks)
 
-    # Optional per-bubble de-replication weight ω_k = 1/m_b for window-mode EM.
     omega = None
-    if kmer_weight == "inv_mb":
-        m_b = np.bincount(bubble_id)[bubble_id].astype(np.float32)
-        omega = (1.0 / m_b).astype(np.float32)
-        print(f"  [{chrom}] window ω_k=1/m_b weighting: m_b median={np.median(m_b):.0f} "
-              f"max={m_b.max():.0f}", flush=True)
 
     t = time.time()
     h_blocks, status, global_h = solve_em_per_block(
@@ -474,9 +458,15 @@ def _fit_unit_blocks(chrom, kmer_pa_prefix, var_pa, var_meta, reads_input, threa
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--kmer-pa-prefix", required=True)
+    ap.add_argument("--kmer-pa-prefix", required=True,
+                    help="Prefix of the founder-haplotype x k-mer matrices; kMate appends "
+                         "_<CHROM>.kmer_pa.npz and _<CHROM>.meta.npz.")
+    ap.add_argument("--var-pa-prefix", default=None,
+                    help="Prefix of the founder-haplotype x variant matrices; kMate appends "
+                         "_<CHROM>.{var_pa,var_called,meta}.npz. Use this instead of "
+                         "--var-pa/--var-called/--var-meta, which remain for explicit paths.")
     ap.add_argument("--var-pa", required=False,
-                    help="Required unless --h-only (the AF projection target).")
+                    help="Required unless --h-only or --var-pa-prefix (the AF projection target).")
     ap.add_argument("--var-meta", required=False,
                     help="Required unless --h-only.")
     ap.add_argument("--h-only", action="store_true",
@@ -507,10 +497,6 @@ def main():
                          "starting allocation; lower it (e.g. '100M') for small "
                          "pools or memory-capped jobs. Production: 3G.")
     ap.add_argument("--chroms", nargs="+", default=["Chr1","Chr2","Chr3","Chr4","Chr5"])
-    ap.add_argument("--kmer-weight", default="uniform", choices=["uniform", "inv_mb"],
-                    help="Per-k-mer EM weight ω_k. 'uniform' = MLE; 'inv_mb' = 1/m_b "
-                         "per-bubble de-replication (removes imbalanced-design over-credit). "
-                         "Applied in both global and window modes.")
     ap.add_argument("--normalize", default="per_founder", choices=["per_founder", "global"],
                     help="EM M-step normalization. 'per_founder' (DEFAULT) divides each founder's "
                          "update by its own observed k-mer content Kf_w (RNA-seq effective-length "
@@ -524,7 +510,7 @@ def main():
                          "'chrom' (DEFAULT): one h per chromosome — the production "
                          "estimator for selfing / inbred / F0 pools (e.g. GrENE-Net); "
                          "robust on both uniform and sparse panels; supports --h-only "
-                         "and --emit-af-se. 'ld': r²-LD blocks from var_pa "
+                         "and --h-only. 'ld': r²-LD blocks from var_pa "
                          "(CompleteLDPartition, --ld-r2) — per-block resolution, but "
                          "collapses in low-diversity blocks (centromere), so it is WRONG "
                          "for selfing pools (see docs/EM_UNIT_CHOICE_AND_NONIDENTIFIABILITY.md). "
@@ -554,22 +540,20 @@ def main():
                          "falls back to the chrom-wide h. Lower it to probe thin LD blocks.")
     ap.add_argument("--global-anchor-weight", type=float, default=0.3,
                     help="λ for per-window EM Dirichlet anchor toward chrom-wide "
-                         "h_global. ONLY applies with --no-local-only (the legacy "
-                         "'star2' recipe); local-only (the default) forces it to 0.")
-    ap.add_argument("--local-only", action=argparse.BooleanOptionalAction, default=True,
-                    help="GLOBAL-FREE window mode (DEFAULT, production recipe for "
-                         "recombinant pools): no global anchor prior, no global "
-                         "fallback, and NO cross-window smoothing. Forces "
-                         "--global-anchor-weight and --hmm-smooth-passes to 0; windows "
-                         "below --min-kmers-per-block (and empty windows / unassigned "
-                         "records) get NaN AF instead of the chrom-wide h. global_h is "
-                         "still stored for diagnostics only. Pass --no-local-only to "
-                         "restore the legacy anchored+smoothed 'star2' recipe. "
-                         "(Ignored in --block-mode global.)")
+                         "h_global. Applies only with --smooth-windows.")
+    ap.add_argument("--smooth-windows", action="store_true",
+                    help="Window units only. Tie neighbouring windows together instead of "
+                         "fitting each from its own k-mers: enables the Dirichlet anchor "
+                         "toward the chromosome-wide mixture (--global-anchor-weight) and "
+                         "cross-window smoothing (--hmm-smooth-passes), and fills "
+                         "low-support windows with the chromosome-wide mixture instead of "
+                         "NaN. OFF by default: each window uses only the information its "
+                         "own k-mers carry.")
+    ap.add_argument("--local-only", action=argparse.BooleanOptionalAction, default=None,
+                    help=argparse.SUPPRESS)   # deprecated: --no-local-only == --smooth-windows
     ap.add_argument("--hmm-smooth-passes", type=int, default=5,
                     help="Post-EM Li-Stephens-style smoothing passes on h_blocks. "
-                         "ONLY applies with --no-local-only; local-only (the default) "
-                         "forces it to 0. Legacy 'star2': 5.")
+                         "Applies only with --smooth-windows.")
     ap.add_argument("--hmm-smooth-alpha", type=float, default=0.5,
                     help="α for HMM smoothing: h_b' = α·h_b + (1-α)·neighbor_avg. "
                          "Smaller = more smoothing. Production: 0.5.")
@@ -584,17 +568,6 @@ def main():
                          "panel didn't model (panel-unique ≠ genome-unique). Such k-mers "
                          "are excluded from the EM and cov is re-estimated. 0 = off "
                          "(legacy / byte-identical to pre-guard runs).")
-    ap.add_argument("--emit-af-se", action="store_true",
-                    help="GLOBAL mode only: replace the legacy binomial `se` column with "
-                         "a calibrated AF SE = sqrt(Fisher delta-method SE^2 + c^2), where "
-                         "c (--af-id-floor) is the panel identifiability floor — the per-AF "
-                         "error is bias-dominated, so the Fisher SE alone under-covers. Also "
-                         "stores an h-resolvability diagnostic (eff_rank/cond) in the h npz. "
-                         "Adds an observed-Fisher-info compute per chrom.")
-    ap.add_argument("--af-id-floor", type=float, default=AF_ID_FLOOR_DEFAULT,
-                    help=f"Identifiability floor c for --emit-af-se (default "
-                         f"{AF_ID_FLOOR_DEFAULT}, calibrated on the 231 arch3 panel; "
-                         f"recompute per panel with af_calibrate_floor.py).")
     ap.add_argument("--haploblock-eps", type=float, default=0.0,
                     help="Haplotype-merge tolerance for the block→haploblock→EM collapse, "
                          "as a FRACTION of a unit's k-mers. 0.0 (default) = exact "
@@ -603,6 +576,18 @@ def main():
                          "whose presence differs in ≤ eps·(unit k-mers) — APPROXIMATE, "
                          "merges near-indistinguishable founders (both modes).")
     args = ap.parse_args()
+
+    # --smooth-windows is the flag; --local-only/--no-local-only is the old spelling.
+    if args.local_only is not None:
+        print(f"  NOTE: --{'' if args.local_only else 'no-'}local-only is DEPRECATED; "
+              f"use {'(default)' if args.local_only else '--smooth-windows'}.", flush=True)
+        args.smooth_windows = not args.local_only
+    args.local_only = not args.smooth_windows
+
+    # `se` is the binomial SE from panel support (n_called). The calibrated
+    # Fisher-plus-floor variant is not exposed: it was never validated.
+    args.emit_af_se = False
+    args.af_id_floor = 0.0
 
     # Resolve the estimation UNIT. --unit is authoritative; --block-mode is a
     # deprecated alias (global→chrom, window→bp); default is chrom — the production
@@ -621,12 +606,10 @@ def main():
         unit = "chrom"
     args.unit = unit
 
-    if args.emit_af_se and unit != "chrom":
-        sys.exit("ERROR: --emit-af-se is implemented for --unit chrom only")
     if unit == "tsv" and not args.blocks_tsv:
         sys.exit("ERROR: --unit tsv requires --blocks-tsv <path>")
 
-    # --local-only (default True) forces no anchor / no smoothing / no fallback in the
+    # Without --smooth-windows: no anchor, no smoothing, no fallback in the
     # per-unit (non-chrom) path; _fit_unit_blocks does that forcing itself.
 
     print(f"=== {args.sample} (per-chrom unit={unit}"
@@ -645,6 +628,19 @@ def main():
         print("  h-only mode: skipping var_pa load + AF projection "
               "(writing only the h vector)", flush=True)
     else:
+    # --var-pa-prefix expands to the three per-chrom paths (mirrors --kmer-pa-prefix).
+        if args.var_pa_prefix:
+            if len(args.chroms) != 1:
+                sys.exit("ERROR: --var-pa-prefix needs exactly one --chroms value "
+                         "(the matrices are per chromosome); got: " + " ".join(args.chroms))
+            _c = args.chroms[0]
+            for _attr, _suf in (("var_pa", "var_pa"), ("var_called", "var_called"), ("var_meta", "meta")):
+                if getattr(args, _attr):
+                    continue                      # explicit path wins
+                _p = f"{args.var_pa_prefix}_{_c}.{_suf}.npz"
+                if not os.path.exists(_p):
+                    sys.exit(f"ERROR: --var-pa-prefix expanded to a missing file: {_p}")
+                setattr(args, _attr, _p)
         if not args.var_pa or not args.var_meta:
             sys.exit("ERROR: --var-pa and --var-meta are required unless --h-only")
         var_pa = load_npz(args.var_pa)
@@ -698,8 +694,7 @@ def main():
         if unit == "chrom":
             idx, freqs, info, h, _, extra = _fit_unit_chrom(
                 chrom, args.kmer_pa_prefix, var_pa, var_meta,
-                reads_input, args.threads, kmer_weight=args.kmer_weight,
-                kmer_db=kmer_db, hash_size=args.hash_size, h_only=args.h_only,
+                reads_input, args.threads, kmer_db=kmer_db, hash_size=args.hash_size, h_only=args.h_only,
                 max_kmer_cov_mult=args.max_kmer_cov_mult,
                 emit_af_se=args.emit_af_se, af_id_floor=args.af_id_floor,
                 normalize=args.normalize, haploblock_eps=args.haploblock_eps)
@@ -741,7 +736,6 @@ def main():
                 hmm_smooth_passes=args.hmm_smooth_passes,
                 hmm_smooth_alpha=args.hmm_smooth_alpha,
                 hmm_smooth_recomb_rate=args.hmm_smooth_recomb_rate,
-                kmer_weight=args.kmer_weight,
                 kmer_db=kmer_db, hash_size=args.hash_size,
                 blocks_tsv=blocks_tsv,
                 min_kmers_per_block=args.min_kmers_per_block,

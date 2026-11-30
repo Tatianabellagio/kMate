@@ -13,20 +13,13 @@ production vs deprecated see [`PIPELINE_STATE.md`](PIPELINE_STATE.md) §0.
 ## 1. Install
 
 ```bash
-mamba create -n kmate -c conda-forge -c bioconda python numpy scipy pysam kmer-jellyfish samtools
+mamba create -n kmate -c conda-forge -c bioconda kmate
 mamba activate kmate
-pip install kmate==0.1.1
 kmate selftest          # must print PASS before you go further
 ```
 
-> ⚠️ **Do not `conda install kmate` yet.** bioconda serves 0.1.0, which cannot count
-> k-mers (it pulls `jellyfish`, a Python string library with no binary) and predates the
-> per-founder normalization fix (no `--normalize`/`--unit`/`--emit-af-se`). A corrected
-> recipe is ready in the repo but not yet submitted, since kMate is still changing.
-> The k-mer counter is **`kmer-jellyfish`**.
-
 `kmate selftest` runs a bundled tiny fixture end-to-end (k-mer counting → EM → AF
-projection). It needs no network and no data of yours. **If it does not pass, stop** —
+projection). **If it does not pass, stop** —
 everything below depends on it.
 
 
@@ -47,46 +40,20 @@ The matrices are **per chromosome** and are built once per panel (§3). They are
 
 ## 3. Building a panel from founder assemblies
 
-Only if you do not already have matrices. The full worked example — 8 *A. thaliana*
-founders, every command, and the decisions that are panel-size dependent — is the MAGIC
-runbook (see the project directory referenced in `PIPELINE_STATE.md` §6). In outline:
+**→ [`BUILDING_A_PANEL.md`](BUILDING_A_PANEL.md)** covers this properly: what the panel VCF
+must satisfy (haploid, biallelic, sequence-resolved, indexed), three routes to producing one,
+the three build commands, choosing `--min-ac` for your panel size, and how to check the
+result. The shape of it:
 
 ```
-assemblies ──cactus-pangenome──▶ graph VCF ──build_kmers_tsv.py──▶ k-mer index
+assemblies ──cactus-pangenome──▶ graph VCF ──kmate build-index──▶ k-mer index
                                      │                                  │
                                      ├──── kmate build-var-pa ──▶ var_pa / var_called / meta
                                      └──── kmate build-kmer-pa ─▶ kmer_pa
 ```
 
-```bash
-# 1. pangenome (Minigraph-Cactus) -> a vcfbub-filtered VCF with real genotypes
-cactus-pangenome <jobstore> <seqfile> --outDir out --outName mypanel \
-    --reference <REFNAME> --haplo --vcf --gfa --gbz --giraffe
-
-# 2. per-bubble k-mer index
-python panel/pangenie_index/scripts/build_kmers_tsv.py \
-    --vcf out/mypanel.vcf.gz --ref REF.fa --out index/ours -k 31 --haploid
-
-# 3. founder x k-mer matrix, per chromosome
-kmate build-kmer-pa --kmers index/ours_Chr1_kmers.tsv.gz --vcf out/mypanel.vcf.gz \
-    --ref REF.iupacN.fa --chrom Chr1 --out kmer_pa/kmer_pa_Chr1 \
-    --treat-missing-as-n --filter-production --min-ac 1 --invariant-margin 1
-
-# 4. founder x variant matrices, per chromosome
-kmate build-var-pa --vcf out/mypanel.vcf.gz --chrom Chr1 --out var_pa/var_pa_Chr1
-```
-
-**Three things that bite people:**
-
-1. **`--min-ac` depends on panel size.** `--min-ac 2` (drop k-mers carried by one
-   founder) is right for a large panel, where singletons are mostly noise. On a *small*
-   panel those singletons are your most informative columns — on 8 founders `--min-ac 2`
-   removed ~46% of k-mers. Use `--min-ac 1` for small panels.
-2. **Two different reference FASTAs.** The graph build and the k-mer index take the
-   plain reference; `build-kmer-pa` takes the **IUPAC→N** version, because Cactus
-   normalises ambiguity codes inside the graph and the bubble flanks must match.
-3. **Drop monomorphic records** (`AC=0 || AC=AN`) from the panel VCF before building
-   `var_pa`, so the matrix is segregating-only.
+Both matrices must come from the **same** VCF, or the EM and the projection disagree
+silently.
 
 ## 4. Run kMate on a sample
 
@@ -96,13 +63,11 @@ kmate build-kmer-db --reads R1.fq.gz R2.fq.gz --out pool.jf --threads 8
 
 kmate run \
     --kmer-pa-prefix kmer_pa/kmer_pa \
-    --var-pa     var_pa/var_pa_Chr1.var_pa.npz \
-    --var-called var_pa/var_pa_Chr1.var_called.npz \
-    --var-meta   var_pa/var_pa_Chr1.meta.npz \
+    --var-pa-prefix var_pa/var_pa \
     --reads R1.fq.gz R2.fq.gz --kmer-db pool.jf \
     --sample MYSAMPLE --out MYSAMPLE_Chr1.tsv \
     --threads 8 --chroms Chr1 \
-    --unit chrom --kmer-weight uniform --normalize per_founder
+    --unit chrom --normalize per_founder
 ```
 
 ### Choosing `--unit` — the one decision that matters most
@@ -111,13 +76,13 @@ kmate run \
 
 | your pools are… | use | why |
 |---|---|---|
-| selfing / inbred / a founder (F0) mix | `--unit chrom` + `--kmer-weight uniform` | ancestry is ~constant along a chromosome, so pooling all its k-mers gives the best-determined `h` |
-| recombinant (a few generations of outcrossing) | `--unit bp --window-bp 10000` + `--kmer-weight inv_mb` | ancestry is a mosaic; it must be fit locally |
+| selfing / inbred / a founder (F0) mix | `--unit chrom` | ancestry is ~constant along a chromosome, so pooling all its k-mers gives the best-determined `h` |
+| recombinant (a few generations of outcrossing) | `--unit bp --window-bp 10000` | ancestry is a mosaic; it must be fit locally |
 
 Getting this wrong is not subtle. On a selfing benchmark, fitting per LD-block instead of
 per chromosome moved AF-MAE from 0.0033 to 0.0080 and outliers from 0.001% to 0.625%,
 because low-diversity regions (centromeres) cannot identify founders from local k-mers
-alone. Conversely, on a recombinant pool a chromosome-wide fit averages away the mosaic
+alone. On a recombinant pool, a chromosome-wide fit averages away the mosaic
 you are trying to measure. Background:
 [`EM_UNIT_CHOICE_AND_NONIDENTIFIABILITY.md`](EM_UNIT_CHOICE_AND_NONIDENTIFIABILITY.md).
 

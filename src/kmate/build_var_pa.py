@@ -45,6 +45,22 @@ def build_var_pa(vcf_path: str, out_prefix: str, chrom_filter: str | None = None
     for r_idx, rec in enumerate(iterator):
         if not rec.alts:
             continue
+        # The panel VCF must be biallelic. var_pa stores alts[0] as THE alt, but the
+        # carrier rule below is any(allele > 0) -- so on a multi-allelic record a
+        # founder carrying ALT 2 would be recorded as carrying ALT 1. build_kmer_pa
+        # resolves the correct allele, so the two matrices would disagree silently.
+        # Fail loudly instead of producing a quietly wrong panel.
+        if len(rec.alts) > 1:
+            raise ValueError(
+                f"Panel VCF must be biallelic (one ALT per record); got "
+                f"{len(rec.alts)} ALTs at {rec.chrom}:{rec.pos} ({rec.alts}).\n"
+                f"Decompose first. Note that `bcftools norm -m -any` scatters or drops "
+                f"carriers at co-located multi-allelic sites; the HPRC human-pangenome "
+                f"route (annotate_vcf.py from prepare-vcf-MC, then convert-to-biallelic.py "
+                f"from pangenie-tools) propagates allele IDs instead and is what this "
+                f"project uses. Run it via `kmate decompose` (see that command's "
+                f"--citation, and docs/BUILDING_A_PANEL.md)."
+            )
         chrom_arr.append(rec.chrom)
         pos_arr.append(rec.pos)
         ref_arr.append(rec.ref)
@@ -64,7 +80,8 @@ def build_var_pa(vcf_path: str, out_prefix: str, chrom_filter: str | None = None
                 raise ValueError(
                     f"Panel VCF must be haploid (got len(GT)={len(gt)} for "
                     f"{sname} at {rec.chrom}:{rec.pos}). Haploidize the VCF "
-                    f"before building var_pa."
+                    f"before building var_pa: `kmate decompose --haploidize --het missing` "
+                    f"for inbred founders, `--het split` for outbred phased ones."
                 )
             # any None allele in GT marks the genotype as missing
             is_missing = all(a is None for a in gt)

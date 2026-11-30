@@ -33,24 +33,16 @@ the cold-regulated *COR413-PM2* gene, rising in cold gardens and falling in warm
 
 ## Install
 
-> ⚠️ **Do not `conda install kmate` yet.** bioconda currently serves **0.1.0**, which is
-> broken two ways: it depends on `jellyfish` (a Python string-similarity library that
-> ships no `jellyfish` binary, so kMate cannot count k-mers), and it was built from a
-> pre-July-2026 snapshot lacking `--normalize`, `--unit` and `--emit-af-se` — it would
-> silently run an older estimator. A corrected recipe is ready in
-> [`conda/bioconda/`](conda/bioconda/) but has not been submitted, because kMate is
-> still changing. Until it is, use one of the two routes below.
-
-**Current release (0.1.1), from PyPI into a conda environment:**
-
 ```bash
-mamba create -n kmate -c conda-forge -c bioconda python numpy scipy pysam kmer-jellyfish samtools
+mamba create -n kmate -c conda-forge -c bioconda kmate
 mamba activate kmate
-pip install kmate==0.1.1        # bioconda's 0.1.0 is broken; see above
-kmate selftest                  # must print PASS
+kmate selftest
 ```
 
-**From source (for development, and to track `master`):**
+This installs kMate and the programs it calls, **`kmer-jellyfish`** (the k-mer counter)
+and `samtools`.
+
+### From source
 
 ```bash
 git clone https://github.com/Tatianabellagio/kMate.git
@@ -61,60 +53,86 @@ pip install -e .
 kmate selftest
 ```
 
-The conda step installs the non-Python tools kMate shells out to: **`kmer-jellyfish`**
-(the k-mer counter — *not* `jellyfish`) and `samtools`. The Python deps are `numpy`,
-`scipy`, `pysam`.
-
 ### Verify the install
 
 ```bash
 kmate selftest
 ```
 
-This runs the bundled tiny fixture (a real Chr1 panel slice + a simulated 5-founder pool) end-to-end — exercising the full k-mer-count → EM → AF-projection path through `jellyfish`/`samtools` — and checks that the planted founder mixture is recovered. It takes a few seconds, needs no network, and prints `PASS` on a correct install. Run this **before** pointing kMate at your own data.
+This runs the bundled tiny fixture (a real Chr1 panel slice + a simulated 5-founder pool) end-to-end — exercising the full k-mer-count → EM → AF-projection path through `jellyfish`/`samtools` — and checks that the planted founder mixture is recovered. It takes a few seconds and prints `PASS` on a correct install. Run this **before** pointing kMate at your own data.
 
 ## Usage
 
-kMate processes **one pooled sample at a time, per chromosome**.
+Two steps: turn your founder haplotypes into matrices once, then run each pool against
+them.
 
-**You need**
-- **Pooled reads**: paired FASTQ (`R1.fq R2.fq`) of one pool/sample.
-- **A reference panel** encoded as per-chromosome matrices: `kmer_pa` (k-mer × founder presence/absence), `var_pa` (founder × variant alt-allele), and record `meta`. Built once from your founders' phased VCF (see [Building a panel](#building-a-panel)). The 231-founder *Arabidopsis thaliana* panel used by GrENE-Net is available on request; the matrix files are large and are not stored in the Git repo.
+### 1. Build the panel
 
-**Run**
+One VCF of your founder haplotypes becomes two matrices, reused for every pool:
+
+```bash
+kmate build-index   --vcf panel.vcf.gz --ref REF.fa --out index/ours -k 31 --haploid
+
+kmate build-kmer-pa --kmers index/ours_Chr1_kmers.tsv.gz \
+                    --vcf panel.vcf.gz --ref REF.fa --chrom Chr1 \
+                    --out kmer_pa/kmer_pa_Chr1 \
+                    --treat-missing-as-n --filter-production
+
+kmate build-var-pa  --vcf panel.vcf.gz --chrom Chr1 --out var_pa/var_pa_Chr1
+```
+
+`kmer_pa` is the founder-haplotype × k-mer matrix, the evidence the reads are compared
+against; `var_pa` is the founder-haplotype × variant matrix the mixture is projected
+through, written alongside `var_called` and `meta`.
+
+The panel VCF must be **haploid, biallelic and sequence-resolved**.
+**[`docs/BUILDING_A_PANEL.md`](docs/BUILDING_A_PANEL.md)** covers how to get there,
+including building one from assemblies with `cactus-pangenome`, and `kmate decompose`
+for multi-allelic input.
+
+The 231-founder *Arabidopsis thaliana* panel used by GrENE-Net is available on request.
+
+### 2. Run a pool
 
 ```bash
 kmate run \
-    --kmer-pa-prefix data/kmer_pa_231_arch3v2_filt2inv/kmer_pa \
-    --var-pa     panel/arch3v2/chr1/var_pa_231_arch3v2_chr1.var_pa.npz \
-    --var-called panel/arch3v2/chr1/var_pa_231_arch3v2_chr1.var_called.npz \
-    --var-meta   panel/arch3v2/chr1/var_pa_231_arch3v2_chr1.meta.npz \
-    --reads R1.fq R2.fq --sample MYSAMPLE --out MYSAMPLE.tsv \
-    --threads 8 --chroms Chr1 --kmer-weight uniform      # --unit chrom is the default
+    --kmer-pa-prefix kmer_pa/kmer_pa \
+    --var-pa-prefix  var_pa/var_pa \
+    --reads R1.fq.gz R2.fq.gz \
+    --sample MYSAMPLE --out MYSAMPLE_Chr1.tsv \
+    --threads 8 --chroms Chr1
 ```
 
-(Paths are the production GrENE-net panel, arch3v2; `docs/PIPELINE_STATE.md` §0.)
+Both `--*-prefix` options are prefixes: kMate appends `_<CHROM>.kmer_pa.npz` and
+`_<CHROM>.{var_pa,var_called,meta}.npz`. `kmate build-kmer-db` counts a pool's k-mers
+once so `--kmer-db` can query them per chromosome.
 
-(`kmate run --help` lists every flag. Existing scripts that call `python src/per_sample_per_chrom.py ...` still work via thin shims that forward to the package.)
+### Choosing `--unit`
 
-**Estimation unit** (`--unit`) — there is **one estimator**; the "mode" is just the unit it fits. Each unit is fit locally: *haploblock-collapse → EM → project*, with no anchor prior, no cross-window smoothing, and no fallback.
-- `--unit chrom` (**default**): one founder mixture per chromosome. The default and the **selfing / inbred / F0** (GrENE-Net) production estimator — robust on uniform and sparse panels; also the only unit that supports `--h-only` and `--emit-af-se`.
-- `--unit ld` (`--ld-r2 0.1`): r²-LD blocks derived from the panel's own `var_pa` (CompleteLDPartition). A per-block option — it **collapses in low-diversity blocks** (e.g. the centromere), so it is **wrong for selfing pools**; use it only for recombinant pools where fine per-block resolution helps.
-- `--unit bp` (`--window-bp N`): fixed-bp windows, for **recombinant** pools.
-- `--unit tsv` (`--blocks-tsv PATH`): explicit block partition.
+`--unit` sets the span over which one founder-haplotype mixture is estimated. Pick it
+from your population's biology:
 
-`--block-mode global|window` are kept as **deprecated aliases** (`global`→`--unit chrom`, `window`→`--unit bp`). Recommended weighting is `--kmer-weight uniform` — the per-founder M-step normalization (kMate's default) removes the panel-completeness imbalance at its source, so `--kmer-weight inv_mb` is redundant (superseded 2026-07-06; see [`docs/FOUNDER_NORMALIZATION_FIX.md`](docs/FOUNDER_NORMALIZATION_FIX.md)).
+| your pools are | use | why |
+|---|---|---|
+| selfing, inbred, or a founder (F0) mix | `--unit chrom` (default) | ancestry is constant along a chromosome, so pooling all its k-mers determines the mixture best |
+| recombinant | `--unit bp --window-bp 10000` | ancestry is a mosaic and must be fitted locally |
 
-**Haploblock collapse** (all units, on by default): before each EM, kMate computes the distinct k-mer haplotypes the panel actually resolves over the unit and fits those `K_b ≤ 231` haplotypes rather than assuming all 231 founders are separately identifiable, splitting each haplotype's frequency equally back to its members. `--haploblock-eps` sets the merge tolerance (default `0` = exact k-mer-identical, an exact no-op when all founders are distinct). This is the *block → haploblock → EM* design (like HARP/hapFIRE); it chiefly matters for finer units, where a small block may carry only a handful of haplotypes. See [`ALGORITHM.md`](ALGORITHM.md) §4.4.
+Fitting per LD block on a selfing pool moved AF error from 0.0033 to 0.0080 and outliers
+from 0.001% to 0.625%, because low-diversity regions cannot distinguish founder
+haplotypes from local k-mers alone. Windows are fitted independently by default;
+`--smooth-windows` enables the anchor and cross-window smoothing.
 
-The M-step normalization defaults to `--normalize per_founder`; pass `--normalize global` only to reproduce legacy (pre-2026-07-06) runs.
+`kmate run --help` lists every flag, and the
+[Command reference](https://github.com/Tatianabellagio/kMate/wiki/Command-reference)
+gives every default.
 
 **Output**: a per-record TSV, one row per panel variant (SNP / indel / SV):
 
 | chrom | pos | ref_len | alt_len | alt_freq | info | n_called | se |
 |---|---|---|---|---|---|---|---|
 
-`alt_freq` is the estimated alternate-allele frequency in the pool; `n_called` and `se` carry support/uncertainty. (`--var-called` adds a per-record called-mask; `--kmer-db` lets you count k-mers once and query per-chrom instead of re-scanning reads; `--hash-size` tunes the Jellyfish hash, e.g. lower it to `100M` on memory-capped jobs.)
+`alt_freq` is the estimated alternate-allele frequency in the pool; `n_called` is how many
+founder haplotypes had a genotype call there, and `se` is the binomial SE from it.
 
 ## How it works
 
@@ -126,11 +144,16 @@ genome-wide solve (per-chrom `h` agrees to ~0.1%). Full math + code wiring: [`AL
 
 ## Building a panel
 
-To run kMate on your own founder set you build the panel matrices once from a multi-founder
-**phased VCF**: `var_pa` from the founder genotypes and `kmer_pa` from a k-mer index of the
-founders. The builders live in [`panel/`](panel/) and [`data/`](data/). The bundled
-231-founder *Arabidopsis* panel (used by GrENE-Net) and its exact construction are documented
-in [`docs/PIPELINE_STATE.md`](docs/PIPELINE_STATE.md) §0.
+**→ [`docs/BUILDING_A_PANEL.md`](docs/BUILDING_A_PANEL.md)** — the step-by-step guide: what
+the panel VCF must satisfy, how to produce one (from assemblies via a pangenome graph, from
+an existing graph VCF, or from a phased callset), the three build commands, how to pick
+`--min-ac` for your panel size, and how to check the result before you use it.
+
+In short: you build the matrices once from a multi-founder **haploid, biallelic** VCF —
+`var_pa` from the founder genotypes, `kmer_pa` from a k-mer index of the same VCF. The
+231-founder *Arabidopsis* panel used by GrENE-Net is available on request (the matrices are
+large and not in the repo); its exact construction is in
+[`docs/PIPELINE_STATE.md`](docs/PIPELINE_STATE.md) §0.
 
 ## Repository layout
 
@@ -144,6 +167,12 @@ benchmarks/  end-to-end accuracy benchmarks (p80 control, p231 headline)
 sims/        pool-seq simulation framework (AF truth); see sims/README.md
 docs/        methods + analysis writeups
 ```
+
+
+> **`archive/` trees are not tracked.** Retired work (`archive/`, `archive_gea/`, and
+> `archive/` directories nested anywhere, e.g. `src/archive/`) stays on disk in a working
+> checkout but is deliberately excluded from the repository. Links to `archive/…` paths in
+> the docs therefore resolve only in a local checkout, not on GitHub.
 
 ## Documentation
 
