@@ -35,8 +35,10 @@
   input. Full detail in the **2026-05-20 RESOLVED** section below.
 - **GrENE-Net evolution pools: dedup IS required *if* PCR-based.** Confirm library type from
   sample metadata; if PCR-based (typically 20–40% dups) clumpify-dedup is load-bearing. These
-  are already pre-deduped at `grenenet-phase1/trimmed_dedup/` (median ~5.6% removed; built
-  bwa→Picard MarkDuplicates-equivalent → the production input for evolved samples).
+  are already pre-deduped at
+  `/global/scratch/projects/fc_moilab/projects/grenenet_phase1_kmate/trimmed_dedup/` (median
+  ~5.6% removed; Trimmomatic + Clumpify → the production input for evolved samples). Per-sample
+  metadata (site/plot/generation, raw-run paths) is `sample_metadata.tsv` in the same folder.
 - **151 PG founder side** already gets clumpify via `panel/pangenie_genotyping/scripts/preprocess_one.sh`.
 
 > ⚠️ **Superseded claim (corrected 2026-06-01):** an earlier version of this TL;DR called
@@ -163,7 +165,7 @@ clumpify.sh in=$TRIM_R1 in2=$TRIM_R2 \
 3. Compare new h vectors against existing (pre-dedup) h to quantify the dedup effect.
    Compare new AF against xwu hapFIRE (canonical 231-panel reference at
    `xwu/GrENE_net/hapFIRE_frequencies/seed_mix/s{N}_snp_frequency.txt`) on the
-   4-tuple `(chrom, pos, ref, alt)` — see `scratch/arch3_chr1/jobA7_compare_vs_hapfire.sh`
+   4-tuple `(chrom, pos, ref, alt)` — the jobA7 comparison script that used to live here was removed 2026-10-01
    for the join template.
 
 **What to expect after dedup** — *for PCR-based pools only*. For SEEDMIX (PCR-free)

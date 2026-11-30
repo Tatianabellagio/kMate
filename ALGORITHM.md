@@ -13,7 +13,7 @@ Code-verified against:
 - `src/block_em.py` — per-window / per-block EM
 - `src/kmer_count.py` — jellyfish wrapper
 
-Last verified: 2026-05-27.
+Last verified: 2026-05-27 (panel wiring in §2.1-§2.2 updated for arch3v2 on 2026-10-23).
 
 > **Note (2026-05-26 cleanup):** the estimator was reduced to two modes,
 > `global` and `window`; LD-block modes, overlapping windows, the older k-mer
@@ -93,26 +93,34 @@ PanGenie bubble:
 4. $(K_{\mathrm{pa}})_{f,k} = 1$ iff the bubble's k-mer $k$ is in founder $f$'s
    canonical k-mer set.
 
-**Haploid panel input — the SOLE production VCF.** The panel VCF that feeds
-**both** $K_{\mathrm{pa}}$ and $V_{\mathrm{pa}}$ is the **arch3 canonical biallelic panel
-`panel/arch3/chr{N}/merged_231_chr{N}_final.vcf.gz`** (produced by the arch3
-A1–A5 decomposition; `panel/arch3/README.md`). This is the only production panel
-VCF — the older `founders_231_v3qc*.haploid.vcf.gz` naive-`norm` merges are
-archived (`docs/PIPELINE_STATE.md` §0). It is pre-haploidized and biallelic: each
-GT field is a single allele `0`, `1`, or `.` (PanGenie's diploid GTs for the 153
-short-read founders are het-masked `het→.` and haploidized by arch3 A2 before the
-cactus-78 merge, so the 231-founder panel is entirely haploid). Under pysam this
-surfaces as single-element tuples (`(0,)`, `(1,)`, `(None,)`);
-`build_kmer_pa.py:189-194` reads `gt[0]`.
+**Haploid panel input — two VCFs of the arch3v2 panel.** The production panel is **arch3v2**
+(`panel/arch3v2/README.md`; `docs/PIPELINE_STATE.md` §0), the arch3 symbolic-ID decomposition with four fixes.
+$V_{\mathrm{pa}}$ is built from the final panel VCF `panel/arch3v2/chr{N}/merged_231_chr{N}_final.vcf.gz`
+(segregating-only, no record with N in REF or ALT; 8,536,388 records). $K_{\mathrm{pa}}$ is deliberately built
+from a different VCF of the same build, `panel/arch3v2/chr{N}/merged_231_chr{N}_kpa.vcf.gz`: both sides merged,
+the gap mask applied, and no record dropped (10,325,365 records genome-wide). The reason is the haplotype
+reconstruction in step 2: `build_kmer_pa.py` writes REF wherever it is given no record, so a record removed by
+the N or monomorphic filter would turn a gap founder's N, a missing genotype, or an AC=AN carrier into REF
+k-mers. $K_{\mathrm{pa}}$ and $V_{\mathrm{pa}}$ therefore cover different record sets; they never share an
+index (the EM uses $K_{\mathrm{pa}}$, the projection uses $V_{\mathrm{pa}}$). The older
+`founders_231_v3qc*.haploid.vcf.gz` naive-`norm` merges are archived. Both VCFs are pre-haploidized and
+biallelic: each GT field is a single allele `0`, `1`, or `.` (PanGenie's diploid GTs for the 153 short-read
+founders are het-masked `het→.` and haploidized before the merge with the 78 long-read founders, so the
+231-founder panel is entirely haploid). Under pysam this surfaces as single-element tuples (`(0,)`, `(1,)`,
+`(None,)`); `build_kmer_pa.py:189-194` reads `gt[0]`.
 
 > K_pa is *representation-invariant* — reconstructing a founder's haplotype from
 > multi-allelic GTs or their decomposed biallelic equivalents yields the same
 > sequence, hence identical k-mers (~100% carrier agreement,
-> `benchmarks/p231/scripts/03c_compare_kmer_pa.py`). We build K_pa from the same
-> merged_231 VCF as V_pa for single-source provenance.
+> `benchmarks/p231/scripts/03c_compare_kmer_pa.py`). What matters is which records
+> are present, not how they are represented, hence the separate `_kpa` VCF above.
+> (On the previous panel, arch3, K_pa `data/kmer_pa_231_arch3_filt2inv/` was built on
+> 2026-05-30 from `panel/arch3/chr{N}/merged_231_chr{N}_final.vcf.gz` before that VCF was
+> overwritten with its segregating-only version on 2026-06-02, so it too was built
+> from a superset of the records in its V_pa.)
 
 **Missing-GT handling (`build_kmer_pa.py:189-204`):** controlled by
-`--treat-missing-as-n`. The production `kmer_pa` (now `kmer_pa_231_arch3_filt2inv`)
+`--treat-missing-as-n`. The production `kmer_pa` (`kmer_pa_231_arch3v2_filt2inv`, as arch3's before it)
 is built with `treat_missing_as_n=True`: `./.` → N over the variant's REF span, so every k-mer
 overlapping that span is dropped from that founder's reconstructed haplotype (the
 founder gets neither REF nor ALT credit at the missing site). The `./.` → REF
@@ -153,23 +161,26 @@ This drops three useless classes in one cut:
   every founder's M-step term — a useless mild dilution toward the current $h$.
   Upper bound added 2026-05-29.
 
-On Chr1 (raw 22,673,541 columns) the filter drops 5,057,036 dead + 6,465,089
-private + 216,980 invariant → **10,934,436 kept (48.2%)**. The keep rule is the
+On arch3v2 Chr1 (raw 22,588,447 columns) the filter drops 4,894,903 dead + 6,524,125
+private + 180,495 invariant → **10,988,924 kept (48.65%)** (`panel/arch3v2/logs/kmer_pa_40222120_1.out`);
+kept columns Chr1-5 are 10,988,924 / 6,595,838 / 8,377,167 / 6,445,323 / 9,998,966. The keep rule is the
 single source of truth `filter_kmer_pa_production.production_keep_mask`; it is applied
-in-line by the production builder `scripts/build_kmer_pa_production_arch3.sh`
-(`--filter-production`), and `filter_kmer_pa_production.py` applies the same rule to a
-pre-built matrix. The production matrix is **`data/kmer_pa_231_arch3_filt2inv/kmer_pa_Chr{N}`**
-(built from the arch3 `merged_231_chr{N}_final.vcf.gz` + the in-house index); all
-$K_{\mathrm{pa}}$ references in §3–§4 use it.
+in-line by the production builder `panel/arch3v2/build_kmer_pa_arch3v2.sh`
+(`--filter-production --min-ac 2 --invariant-margin 1`; arch3: `scripts/build_kmer_pa_arch3.sh`), and
+`filter_kmer_pa_production.py` applies the same rule to a pre-built matrix. The production matrix is
+**`data/kmer_pa_231_arch3v2_filt2inv/kmer_pa_Chr{N}`** (built from the `_kpa` VCF + the in-house index); all
+$K_{\mathrm{pa}}$ references in §3–§4 use it. `src/kmate/build_kmer_pa.py` skips the literal `nan` that the
+index writes for a bubble with no unique k-mer (arch3's build read it as a 3-character "k-mer"; those
+columns had a = 0 and were always removed by the filter, and neither filtered matrix contains one).
 
 ### 2.2 $V_{\mathrm{pa}}$ (`var_pa`) — founder × variant alt-allele presence (the projection target)
 
 $$V_{\mathrm{pa}} \in \{0,1\}^{F \times R}, \quad (V_{\mathrm{pa}})_{f,r} = \mathbb{1}[\text{any allele of founder } f \text{'s GT at } r \text{ is alt}]$$
 
-Built by `build_var_pa.py:30-109` from the **same arch3 `merged_231_chr{N}_final.vcf.gz`**
-used for $K_{\mathrm{pa}}$ — **NOT** `bcftools norm -m -any`, which scatters/drops
+Built by `build_var_pa.py:30-109` from the arch3v2 final panel VCF `panel/arch3v2/chr{N}/merged_231_chr{N}_final.vcf.gz`
+(not the `_kpa` VCF used for $K_{\mathrm{pa}}$, §2.1) — **NOT** `bcftools norm -m -any`, which scatters/drops
 carriers at co-located multi-allelic sites; arch3's symbolic-ID decomposition is
-exactly the fix (`panel/arch3/README.md`; `docs/INVESTIGATION_CN_VAR_DECOMPOSITION.md`).
+exactly the fix (`panel/arch3/README.md`, `panel/arch3v2/README.md`; `docs/INVESTIGATION_CN_VAR_DECOMPOSITION.md`).
 A founder is marked as an alt-carrier iff any allele in its GT field is non-zero
 (`build_var_pa.py:68`: `any(a is not None and a > 0 for a in gt)`). On a
 haploid GT (`(0,)`, `(1,)`, ...) this is equivalent to checking `gt[0] > 0`,
@@ -630,7 +641,7 @@ Current production:
 - **Per-bubble de-replication weight $\omega_k = 1/m_b$ (§4.2)** is the
   **window-mode** EM weighting (`--kmer-weight inv_mb`). For **global mode** (the
   GrENE-Net production estimator) it was superseded 2026-07-06 by
-  `--kmer-weight uniform` + per_founder (§4.3). The `kmer_pa_231_arch3_filt2inv`
+  `--kmer-weight uniform` + per_founder (§4.3). The `kmer_pa_231_arch3v2_filt2inv`
   filtered matrix (§2.1) is the production kmer_pa base in both modes.
 - **Haploblock collapse (§4.4)** — fit the $K_b\le F$ distinct haplotypes per
   unit, not all $F$ — is **on by default** in both modes (`--haploblock-eps 0`,
@@ -737,7 +748,7 @@ The following are issues / assumptions worth knowing about. Severity tags:
 | H4 | HIGH | The per-record `se` (`per_sample_per_chrom.py:662-666`) is a **panel-side** binomial SE: $\sqrt{p(1-p)/n_{\text{called}}}$ with effective N = number of genotyped founders. It captures panel completeness / AC-AN sampling only, and **omits** EM-$\hat{\mathbf{h}}$ estimation error, read-coverage Poisson noise, and pool finite-$N$ sampling. Safe to use for **filtering/flagging** low-support records; **not** safe to inverse-variance-weight on as if it were the full AF precision (that weights by panel completeness). Documented in §6.1; a coverage/EM-aware uncertainty is not implemented. |
 | M1 | MEDIUM | The old MD coverage formula "$\lambda$ = total read length / genome size" doesn't match production code, which uses $\hat\lambda = F \cdot \sum c_k / \sum_{f,k} (K_{\mathrm{pa}})_{f,k}$ (uniform-h estimate). Cosmetic since $\lambda$ cancels; fixed in §3 above. |
 | M2 | ~~MEDIUM~~ → resolved | Production tolerance is $\varepsilon = 10^{-7}$ throughout (`per_sample_per_chrom.py:225`, `block_em.py:362`); §4 above uses that single value. |
-| M3 | MEDIUM | `--treat-missing-as-n` in `build_kmer_pa.py`. **Corrected 2026-05-29:** the then-production `v3qc_v3` (and `v3qc_v2`) builds — and the current arch3 `kmer_pa` — were/are built with this **ON** (`./.` → N, every k-mer over the span dropped), *not* OFF as this table previously stated. Verified from build scripts + build logs; no N-off build exists on disk. N-on is the deliberate choice — `./.`→REF would fabricate confident reference genotypes from low-quality no-calls. **Hypothesis tested and REJECTED 2026-05-29:** we suspected N-on *causes* the cactus/PG private-k-mer imbalance via PG SV missingness (dropped PG k-mers → cactus-skewed survivors). The missingness-causation test (`notebooks/MISSINGNESS_CAUSES_IMBALANCE.ipynb`, `scripts/run_missingness_test.py`) shows otherwise: in *fully-called* Chr1 bubbles (where N-on ≡ N-off, so missingness cannot contribute) the private ratio is **16.5×**, *higher* than the all-bubble 15.5×, and flat across PG-missingness strata (16.3× at 0% → 15.3× at >40%); cactus privates are no more enriched in missing bubbles (81.9%) than PG privates (82.7%). The imbalance is **real biology** — long-read cactus assemblies realize ~16× more private k-mers/founder than short-read PG-genotyped founders. **Consequences:** (1) the proposed per-founder `kmer_pa` call-mask / dosage fix is **shelved** — it would not reduce the imbalance, which is what `filt2`/ω=1/m_b (§2.1, §4.2) already target; (2) N-on remains the correct modeling choice on its own merits; (3) `kmer_pa` is still not missing-aware the way the §6 projection is (`var_called`) — a latent correctness nuance, but not the imbalance driver. For the paper: state the panel is N-on and that the cactus/PG private skew is a genotyping-modality (assembly vs short-read) effect, not a missingness artifact. |
+| M3 | MEDIUM | `--treat-missing-as-n` in `build_kmer_pa.py`. **Corrected 2026-05-29:** the then-production `v3qc_v3` (and `v3qc_v2`) builds — and the arch3 and (current) arch3v2 `kmer_pa` — were/are built with this **ON** (`./.` → N, every k-mer over the span dropped), *not* OFF as this table previously stated. Verified from build scripts + build logs; no N-off build exists on disk. N-on is the deliberate choice — `./.`→REF would fabricate confident reference genotypes from low-quality no-calls. **Hypothesis tested and REJECTED 2026-05-29:** we suspected N-on *causes* the cactus/PG private-k-mer imbalance via PG SV missingness (dropped PG k-mers → cactus-skewed survivors). The missingness-causation test (`notebooks/MISSINGNESS_CAUSES_IMBALANCE.ipynb`, `scripts/run_missingness_test.py`) shows otherwise: in *fully-called* Chr1 bubbles (where N-on ≡ N-off, so missingness cannot contribute) the private ratio is **16.5×**, *higher* than the all-bubble 15.5×, and flat across PG-missingness strata (16.3× at 0% → 15.3× at >40%); cactus privates are no more enriched in missing bubbles (81.9%) than PG privates (82.7%). The imbalance is **real biology** — long-read cactus assemblies realize ~16× more private k-mers/founder than short-read PG-genotyped founders. **Consequences:** (1) the proposed per-founder `kmer_pa` call-mask / dosage fix is **shelved** — it would not reduce the imbalance, which is what `filt2`/ω=1/m_b (§2.1, §4.2) already target; (2) N-on remains the correct modeling choice on its own merits; (3) `kmer_pa` is still not missing-aware the way the §6 projection is (`var_called`) — a latent correctness nuance, but not the imbalance driver. For the paper: state the panel is N-on and that the cactus/PG private skew is a genotyping-modality (assembly vs short-read) effect, not a missingness artifact. |
 | M4 | MEDIUM | `denom = max(h @ kmer_pa, 1e-7)` numerical floor in EM (`em_solver.py:87`). Kicks in only at simplex boundaries; mention if you want to be precise. |
 | M5 | MEDIUM | `samtools fastq -F 0x900` filters secondary+supplementary but **not** PCR duplicates (`kmer_count.py:72`). SEEDMIX is PCR-free (memory: `seedmix_is_pcr_free`) so no dedup needed. **Evolved GrENE-Net samples are not PCR-free and require an upstream dedup step** (clumpify or equivalent) before kMate; otherwise PCR-duplicate reads inflate k-mer counts and bias the EM. State the preprocessing distinction in the paper's per-sample pipeline section. |
 | M6 | MEDIUM | Weighting $\omega_k = 1/m_b$ (§4.2) is **panel-conditional**: it wins per-record AF MAE on the heterogeneous 231 panel (where it cancels the cactus/PG imbalance) but slightly under-performs $\omega_k=1$ on the homogeneous 80-cactus control panel (+2% to +41% MAE, `benchmarks/p80/results/filt2_mb_vs_uniform_summary.tsv`). **Superseded 2026-07-06 for global mode:** with the per-founder M-step normalization (§4.3) the completeness imbalance is removed at its source, so global-mode production uses `--kmer-weight uniform` + `--normalize per_founder` (uniform AF-MAE 0.0036 vs $1/m_b$ 0.0045; the old multinomial + $1/m_b$ was the worst factorial row); $\omega_k=1/m_b$ remains the **window-mode** weighting. Code preserves both via `--kmer-weight {uniform,inv_mb}`. See `docs/FOUNDER_NORMALIZATION_FIX.md` and `docs/METHODS_TRIED_AND_RESULTS.md` §3. |

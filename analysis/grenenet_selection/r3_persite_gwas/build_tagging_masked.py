@@ -1,65 +1,69 @@
 #!/usr/bin/env python
-"""build_tagging_masked.py -- properly missing-masked SV/indel-SNP tagging r2.
+"""build_tagging_masked.py -- how well SNPs tag each short variant (or SV record) of the founder panel.
 
-Fixes two bugs found while reviewing `build_sv_snp_ld.py`'s output in
-sv_snp_ld_tagging.ipynb:
+For every anchor (a panel record of the class asked for, minor-allele count MAC >= --mac-floor) the best r2 with any
+candidate SNP within +-50 kb. r2 is pairwise-complete: computed on the founders called at both the anchor and the SNP,
+and only when at least int(--min-pair-frac x founders) are jointly called (115 of 231; else the pair is untestable). The
+anchor's own ac / an / maf are stored, so stricter anchor filters (MAC, call rate) are applied afterwards in the
+notebook (`_build_tagging_masked_nb.py`). SV anchors as Truvari events: `build_tagging_events.py` (same method, imports
+the functions here); `--anchor-class sv` (one anchor per SV record) is kept for `genes/convergence/build_snp_tagging.py`.
 
-  1. Missingness was silently coded as REF. That script's `_load_vpa` only
-     loads var_pa (ALT-carrier), never var_called (the called mask) -- so a
-     missing genotype and a true REF call were indistinguishable. Panel SV
-     records average ~60% missing (see panel_stats_arch3.ipynb SS4), and
-     missingness is strongly cohort-correlated (long-read vs short-read), so
-     this could inflate r2 for markers that are jointly missing in the same
-     founders.
-  2. No MAC floor. 53.5% of SVs are singletons (MAC=1) -- a singleton anchor
-     can register a spurious r2=1 "tag" against any other marker private to
-     the same one founder, a small-N coincidence rather than real LD.
+Two candidate SNP sources (--panel-mode):
+  panel      the panel's SNP records (ref and alt length 1) with MAC >= --mac-floor, call-masked; with
+             --snp-min-callrate also called in >= that fraction of founders (output suffix _snpcr<pct>)
+  shortread  the GrENE-net phase-1 short-read SNPs (`results/sv_snp_ld/shortread_geno_ChrN.npz`, written by
+             `extract_shortread_geno.py`; diploid 0/1/2 dosage, no missing calls), MAC >= --mac-floor; the same for
+             every panel version. Matched to the panel founders by founder ID; anchors are restricted to the founders
+             present in both (all 231).
+Classes (`classify`): SNP = ref and alt length 1; SV = |alt_len - ref_len| > 50; indel = everything else, i.e. short
+variants of 50 bp or less, including multi-base substitutions.
+Panel version: KMATE_PANEL (lib.py). Inputs `lib.var_pa_prefix(chrom).{var_pa,var_called,meta}.npz`; outputs in
+`results/sv_snp_ld_v2{lib.VSUF}/` (arch3: sv_snp_ld_v2, arch3v2: sv_snp_ld_v2_arch3v2), named
+  tagging_{indel,sv}_{panel,shortread}[_snpcr90][_lr78]_ChrN.npz
+with arrays chrom, pos, size, ac, an, maf, best_r2 (NaN = untestable), best_snp_pos, n_snp_window; anchors in panel record
+order (to join on pos:ref>alt, take ref / alt from the panel meta; not stored: with every allele string loaded the Chr1 job ran out of 48 GB).
+--founder-list restricts everything (anchors, SNPs, MAC, call rate) to the listed founders (suffix _lr78 for
+`results/sv_snp_ld_v2/longread_founders_78.txt`, the 78 long-read founders; panel-independent).
 
-Confirmed empirically that the GrENE-Net short-read VCF has ZERO missing
-genotypes (sampled ~2M GT calls, no `./.`), so only the panel (arch3) side
-needs call-mask handling; the anchor SV/indel side always needs it (its own
-missingness), in both --panel modes.
+The r2 (`masked_r2_block`): the panel is haploid (0/1) with a called mask, so the anchor variance is mean * (1 - mean)
+over the jointly called founders; the candidate side uses the general sum of squares so the short-read 0/1/2 dosage
+works too. Every carrier must be called (asserted in `_load_panel`), so the dose vectors are already zero where not
+called. Computed in float32, so r2 can exceed 1 by ~1e-5 and near-ties pick the tagging SNP by rounding. Audited
+2026-10-09 and 2026-10-21 (`_audit_tagging.py` and an independent brute-force np.corrcoef recompute: within 3e-6).
 
-Vectorized masked-correlation trick: the arch3 panel is haploid (0/1) for
-every record, so the anchor's own variance always simplifies to
-mean*(1-mean); the candidate/tag side uses the general (non-simplified) sum
-of squares so it also works for the short-read side's 0/1/2 diploid dosage.
-All four sufficient statistics per candidate window are matrix-vector
-products (Sc @ v), not a per-SNP python loop -- this keeps the masked
-version roughly as fast as the original unmasked one.
-
-Usage (per chrom x anchor-class x panel-mode; run all 5 chroms x 2 classes
-x 2 modes = 20 calls, ~shared loads if run per-chrom):
-
-  PY=/global/home/users/tbellg/miniforge3/envs/kmate/bin/python
-  $PY analysis/grenenet_selection/r3_persite_gwas/build_tagging_masked.py --chrom Chr1 \
-      --anchor-class sv --panel-mode panel --mac-floor 2
+Usage (kmate env, compute node; all runs: `_submit_tagging.sh`):
+  python build_tagging_masked.py --chrom Chr1 --anchor-class indel --panel-mode panel --mac-floor 2
 """
 from __future__ import annotations
 import argparse, os, sys, time
 import numpy as np
+import scipy.sparse as sp
 
-PROJ = "/global/scratch/users/tbellg/kmate"
-VPA   = f"{PROJ}/panel/arch3/{{cl}}/var_pa_231_arch3_{{cl}}.var_pa.npz"
-VC    = f"{PROJ}/panel/arch3/{{cl}}/var_pa_231_arch3_{{cl}}.var_called.npz"
-VMETA = f"{PROJ}/panel/arch3/{{cl}}/var_pa_231_arch3_{{cl}}.meta.npz"
-SR_GENO = f"{PROJ}/analysis/grenenet_selection/r3_persite_gwas/results/sv_snp_ld/shortread_geno_{{Cl}}.npz"
-OUTDIR = f"{PROJ}/analysis/grenenet_selection/r3_persite_gwas/results/sv_snp_ld_v2"
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+import lib
+
+SR_GENO = f"{lib.GEA}/r3_persite_gwas/results/sv_snp_ld/shortread_geno_{{Cl}}.npz"   # panel-independent
+OUTDIR = f"{lib.GEA}/r3_persite_gwas/results/sv_snp_ld_v2{lib.VSUF}"
+
+
+def panel_npz(chrom, which):
+    """The panel version's {var_pa, var_called, meta}.npz of one chromosome."""
+    return f"{lib.var_pa_prefix(chrom)}.{which}.npz"
 
 
 def _load_panel(chrom):
-    cl = chrom.lower()
-    zp = np.load(VPA.format(cl=cl), allow_pickle=False)
-    zc = np.load(VC.format(cl=cl), allow_pickle=False)
-    import scipy.sparse as sp
-    G = sp.csr_matrix((zp["data"], zp["indices"], zp["indptr"]),
-                       shape=tuple(zp["shape"])).toarray().astype(np.float32)   # [231 x N] dose (0/1)
-    C = sp.csr_matrix((zc["data"], zc["indices"], zc["indptr"]),
-                       shape=tuple(zc["shape"])).toarray().astype(np.float32)   # [231 x N] called (0/1)
-    m = np.load(VMETA.format(cl=cl), allow_pickle=True)
+    """Dense founder x record dose (G) and called (C) matrices, float32 0/1, and the record metadata."""
+    zp = np.load(panel_npz(chrom, "var_pa"), allow_pickle=False)
+    zc = np.load(panel_npz(chrom, "var_called"), allow_pickle=False)
+    G = sp.csr_matrix((zp["data"], zp["indices"], zp["indptr"]), shape=tuple(zp["shape"])).toarray().astype(np.float32)
+    C = sp.csr_matrix((zc["data"], zc["indices"], zc["indptr"]), shape=tuple(zc["shape"])).toarray().astype(np.float32)
+    assert G.shape == C.shape and not (G > C).any(), f"{chrom}: a carrier that is not called"
+    m = np.load(panel_npz(chrom, "meta"), allow_pickle=True)
     pos = m["pos"].astype(np.int64)
     rl = m["ref_len"].astype(np.int64); al = m["alt_len"].astype(np.int64)
     founders = [str(x) for x in m["founders"]]
+    assert G.shape == (len(founders), pos.size)
     return G, C, pos, rl, al, founders
 
 
@@ -67,10 +71,21 @@ def classify(rl, al):
     ldiff = np.abs(al - rl)
     snp = (rl == 1) & (al == 1)
     sv = ldiff > 50
-    indel = (~snp) & (~sv)
     cls = np.where(snp, "SNP", np.where(sv, "SV", "indel"))
     size = np.where(snp, 0, ldiff)
     return cls, size
+
+
+def subset_founders(G, C, founders, founder_list):
+    """Keep only the founders named in `founder_list` (rows of G / C). Returns G, C, founders, output suffix."""
+    if not founder_list:
+        return G, C, founders, ""
+    keep = set(l.strip() for l in open(founder_list) if l.strip())
+    rows = np.array([i for i, f in enumerate(founders) if f in keep])
+    assert len(rows) == len(keep), f"{len(keep) - len(rows)} listed founders not in the panel"
+    stem = os.path.basename(founder_list)
+    sfx = "_lr78" if stem == "longread_founders_78.txt" else "_" + os.path.splitext(stem)[0]
+    return G[rows], C[rows], [founders[i] for i in rows], sfx
 
 
 def masked_r2_block(a_dose, a_call, S, Sc, min_pair):
@@ -93,115 +108,95 @@ def masked_r2_block(a_dose, a_call, S, Sc, min_pair):
     return r2, n
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--chrom", required=True, help="e.g. Chr1")
-    ap.add_argument("--anchor-class", choices=["sv", "indel"], required=True)
-    ap.add_argument("--panel-mode", choices=["panel", "shortread"], required=True)
-    ap.add_argument("--window-bp", type=int, default=50_000)
-    ap.add_argument("--mac-floor", type=int, default=2,
-                     help="drop anchors/candidate-SNPs with MAC below this (default 2 = drop singletons)")
-    ap.add_argument("--min-pair-frac", type=float, default=0.5,
-                     help="min fraction of founders that must be jointly called to trust an r2")
-    ap.add_argument("--out-dir", default=OUTDIR)
-    args = ap.parse_args()
-    os.makedirs(args.out_dir, exist_ok=True)
-    t0 = time.time()
-
-    G, C, pos, rl, al, founders = _load_panel(args.chrom)
+def candidate_snps(mode, chrom, G, C, pos, cls, founders, mac_floor, snp_min_callrate):
+    """Candidate SNPs sorted by position: snp_pos, S and Sc (SNP x founder dose / called), the panel rows of the founders
+    they are defined on, and that founder count (the denominator of --min-pair-frac)."""
     NF = len(founders)
-    cls, size = classify(rl, al)
-    print(f"[load] {args.chrom}: {len(pos):,} panel records ({NF} founders) in {time.time()-t0:.0f}s", file=sys.stderr)
-
-    ac = G.sum(0); an = C.sum(0)
-    maf = np.where(an > 0, np.minimum(ac, an - ac) / np.maximum(an, 1), 0.0)
-    mac = np.minimum(ac, an - ac)
-    mac_ok = mac >= args.mac_floor
-
-    anchor_mask = (cls == ("SV" if args.anchor_class == "sv" else "indel")) & mac_ok
-    anchor_idx = np.where(anchor_mask)[0]
-    anchor_pos = pos[anchor_idx]
-    print(f"[anchors] {args.anchor_class}: {mac_ok[cls == ('SV' if args.anchor_class=='sv' else 'indel')].sum():,} "
-          f"of {(cls == ('SV' if args.anchor_class=='sv' else 'indel')).sum():,} pass MAC>={args.mac_floor} "
-          f"-> {len(anchor_idx):,} anchors", file=sys.stderr)
-
-    if args.panel_mode == "panel":
-        snp_mask = (cls == "SNP") & mac_ok
-        snp_idx = np.where(snp_mask)[0]
-        snp_pos = pos[snp_idx]
-        Sfull = G[:, snp_idx].T          # [nSNP x F]
-        Scfull = C[:, snp_idx].T
-        founder_order = founders
-        n_shared = NF
+    if mode == "panel":
+        ac, an = G.sum(0), C.sum(0)
+        idx = np.where((cls == "SNP") & (np.minimum(ac, an - ac) >= mac_floor) & (an >= snp_min_callrate * NF))[0]
+        snp_pos, S, Sc, rows = pos[idx], G[:, idx].T, C[:, idx].T, np.arange(NF)
     else:
-        z = np.load(SR_GENO.format(Cl=args.chrom), allow_pickle=True)
-        sr_founders = [str(x) for x in z["founders"]]
-        idx_map = {f: i for i, f in enumerate(sr_founders)}
-        shared = [f for f in founders if f in idx_map]
-        if len(shared) < NF:
-            print(f"  [warn] only {len(shared)}/{NF} founders shared with short-read VCF", file=sys.stderr)
-        sr_col = [idx_map[f] for f in shared]
-        panel_col = [founders.index(f) for f in shared]
-        snp_pos = z["snp_pos"].astype(np.int64)
-        Sfull = z["geno"][:, sr_col].astype(np.float32)     # [nSNP x n_shared], 0/1/2, fully called
-        Scfull = np.ones_like(Sfull)
-        # MAC floor on shortread SNPs (their own AC/AN over the shared founders)
-        sr_ac = Sfull.sum(1) / 2.0  # rough allele count on a 0/1/2 scale -> /2 for allele units; fine for a floor
-        sr_an = np.full(Sfull.shape[0], Sfull.shape[1], dtype=np.float64)
-        sr_mac = np.minimum(sr_ac, sr_an - sr_ac)
-        keep_snp = sr_mac >= args.mac_floor
-        snp_pos, Sfull, Scfull = snp_pos[keep_snp], Sfull[keep_snp], Scfull[keep_snp]
-        # restrict panel G/C to the shared founder columns for the anchor side
-        G = G[panel_col]; C = C[panel_col]
-        founder_order = shared
-        n_shared = len(shared)
-    order = np.argsort(snp_pos)
-    snp_pos, Sfull, Scfull = snp_pos[order], Sfull[order], Scfull[order]
-    print(f"[candidates] {args.panel_mode}: {len(snp_pos):,} SNPs pass MAC>={args.mac_floor}", file=sys.stderr)
+        z = np.load(SR_GENO.format(Cl=chrom), allow_pickle=True)
+        im = {str(f): i for i, f in enumerate(z["founders"])}
+        shared = [f for f in founders if f in im]
+        assert len(shared) == NF, f"only {len(shared)}/{NF} founders shared with the short-read SNPs"
+        rows = np.array([founders.index(f) for f in shared])
+        S = z["geno"][:, [im[f] for f in shared]].astype(np.float32)        # [nSNP x shared], 0/1/2, fully called
+        ac = S.sum(1) / 2.0                                                 # allele count in haploid units
+        kp = np.minimum(ac, len(shared) - ac) >= mac_floor
+        snp_pos, S = z["snp_pos"].astype(np.int64)[kp], S[kp]
+        Sc = np.ones_like(S)
+    o = np.argsort(snp_pos)
+    return snp_pos[o], S[o], Sc[o], rows, len(rows)
 
-    min_pair = int(args.min_pair_frac * n_shared)
-    best_r2 = np.full(len(anchor_idx), np.nan, np.float32)
-    best_pos = np.full(len(anchor_idx), -1, np.int64)
-    n_win = np.zeros(len(anchor_idx), np.int32)
-    W = args.window_bp
-    lo_arr = np.searchsorted(snp_pos, anchor_pos - W, "left")
-    hi_arr = np.searchsorted(snp_pos, anchor_pos + W, "right")
 
-    if args.panel_mode == "panel":
-        A_dose_all = G[:, anchor_idx]      # [F x nAnchor]
-        A_call_all = C[:, anchor_idx]
-    else:
-        A_dose_all = G[:, anchor_idx]      # already restricted to shared founder rows above
-        A_call_all = C[:, anchor_idx]
-
-    t1 = time.time()
-    for i in range(len(anchor_idx)):
-        lo, hi = lo_arr[i], hi_arr[i]
+def best_tags(apos, Ad, Ac, snp_pos, S, Sc, min_pair, window):
+    """For each anchor (columns of Ad / Ac, positions apos): best r2 over candidate SNPs within +-window (NaN if none
+    testable), the position of that SNP, and the number of testable SNPs."""
+    lo_a = np.searchsorted(snp_pos, apos - window, "left"); hi_a = np.searchsorted(snp_pos, apos + window, "right")
+    best = np.full(apos.size, np.nan, np.float32); bpos = np.full(apos.size, -1, np.int64)
+    nwin = np.zeros(apos.size, np.int32)
+    for i in range(apos.size):
+        lo, hi = lo_a[i], hi_a[i]
         if hi <= lo:
             continue
-        S = Sfull[lo:hi]; Sc = Scfull[lo:hi]
-        a_dose = A_dose_all[:, i]; a_call = A_call_all[:, i]
-        r2, n = masked_r2_block(a_dose, a_call, S, Sc, min_pair)
-        valid = r2 >= 0
-        n_win[i] = int(valid.sum())
-        if not valid.any():
-            continue
-        j = np.argmax(np.where(valid, r2, -1))
-        best_r2[i] = r2[j]
-        best_pos[i] = snp_pos[lo:hi][j]
-        if (i + 1) % 20000 == 0:
-            print(f"  {args.anchor_class}/{args.panel_mode} {args.chrom}: {i+1:,}/{len(anchor_idx):,} "
-                  f"({time.time()-t1:.0f}s)", file=sys.stderr)
+        r2, _ = masked_r2_block(Ad[:, i], Ac[:, i], S[lo:hi], Sc[lo:hi], min_pair)
+        valid = r2 >= 0; nwin[i] = int(valid.sum())
+        if valid.any():
+            j = np.argmax(np.where(valid, r2, -1)); best[i] = r2[j]; bpos[i] = snp_pos[lo:hi][j]
+    return best, bpos, nwin
 
-    out = f"{args.out_dir}/tagging_{args.anchor_class}_{args.panel_mode}_{args.chrom}.npz"
-    np.savez(out, chrom=np.array([args.chrom] * len(anchor_idx)), pos=anchor_pos,
-             size=size[anchor_idx], ac=ac[anchor_idx], an=an[anchor_idx], maf=maf[anchor_idx],
-             best_r2=best_r2, best_snp_pos=best_pos, n_snp_window=n_win)
-    fin = np.isfinite(best_r2)
-    print(f"[done] {args.anchor_class}/{args.panel_mode} {args.chrom}: {len(anchor_idx):,} anchors, "
-          f"{fin.sum():,} with >=1 candidate; total {time.time()-t0:.0f}s -> {out}")
-    for t in (0.2, 0.5, 0.8, 0.95):
-        print(f"  r2>{t}: {100*(best_r2[fin] > t).mean():.1f}%")
+
+def common_args(ap):
+    ap.add_argument("--chrom", required=True, help="Chr1 .. Chr5")
+    ap.add_argument("--window-bp", type=int, default=50_000)
+    ap.add_argument("--mac-floor", type=int, default=2, help="anchors and candidate SNPs need MAC >= this")
+    ap.add_argument("--min-pair-frac", type=float, default=0.5,
+                    help="min fraction of founders jointly called at anchor and SNP for an r2 to count")
+    ap.add_argument("--snp-min-callrate", type=float, default=0.0,
+                    help="panel SNPs must be called in >= this fraction of founders (0 = none); suffix _snpcr<pct>")
+    ap.add_argument("--founder-list", default=None, help="restrict everything to these founders (suffix _lr78 etc.)")
+    ap.add_argument("--out-dir", default=OUTDIR, help="must belong to the panel version (lib.check_version_dir)")
+
+
+def out_path(a, kind, mode, fsfx):
+    lib.check_version_dir(a.out_dir, "--out-dir")
+    os.makedirs(a.out_dir, exist_ok=True)
+    sfx = f"_snpcr{round(100 * a.snp_min_callrate)}" if a.snp_min_callrate > 0 and mode == "panel" else ""
+    return f"{a.out_dir}/tagging_{kind}_{mode}{sfx}{fsfx}_{a.chrom}.npz"
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    common_args(ap)
+    ap.add_argument("--anchor-class", choices=["sv", "indel"], required=True)
+    ap.add_argument("--panel-mode", choices=["panel", "shortread"], required=True)
+    a = ap.parse_args(); t0 = time.time()
+
+    G, C, pos, rl, al, founders = _load_panel(a.chrom)
+    G, C, founders, fsfx = subset_founders(G, C, founders, a.founder_list)
+    cls, size = classify(rl, al)
+    ac = G.sum(0); an = C.sum(0); mac = np.minimum(ac, an - ac)
+    maf = np.where(an > 0, mac / np.maximum(an, 1), 0.0)
+    want = "SV" if a.anchor_class == "sv" else "indel"
+    anchor_idx = np.where((cls == want) & (mac >= a.mac_floor))[0]
+    print(f"[load] {a.chrom}: {pos.size:,} records, {len(founders)} founders; {anchor_idx.size:,} of "
+          f"{(cls == want).sum():,} {a.anchor_class} records pass MAC>={a.mac_floor}", file=sys.stderr)
+
+    snp_pos, S, Sc, rows, n_shared = candidate_snps(a.panel_mode, a.chrom, G, C, pos, cls, founders, a.mac_floor,
+                                                    a.snp_min_callrate)
+    print(f"[candidates] {a.panel_mode}: {snp_pos.size:,} SNPs", file=sys.stderr)
+    apos = pos[anchor_idx]
+    best, bpos, nwin = best_tags(apos, G[np.ix_(rows, anchor_idx)], C[np.ix_(rows, anchor_idx)], snp_pos, S, Sc,
+                                 int(a.min_pair_frac * n_shared), a.window_bp)
+
+    out = out_path(a, a.anchor_class, a.panel_mode, fsfx)
+    np.savez(out, chrom=np.array([a.chrom] * anchor_idx.size), pos=apos, size=size[anchor_idx],
+             ac=ac[anchor_idx], an=an[anchor_idx], maf=maf[anchor_idx], best_r2=best, best_snp_pos=bpos, n_snp_window=nwin)
+    fin = np.isfinite(best)
+    print(f"[done] {a.anchor_class}/{a.panel_mode} {a.chrom}: {anchor_idx.size:,} anchors, {fin.sum():,} testable; "
+          f"r2>0.95 {100 * (best[fin] > 0.95).mean():.1f}%; {time.time() - t0:.0f}s -> {out}")
 
 
 if __name__ == "__main__":

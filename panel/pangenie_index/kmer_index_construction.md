@@ -213,40 +213,57 @@ that is not also emitted by PanGenie.
 > The small-panel figure above and the `build_kmers_tsv.py` module docstring
 > report slightly different counts/mechanisms for the handful of differing
 > bubbles (99.2% / 16 bubbles / overhang off-by-one here vs 99.4% / 12 bubbles /
-> PanGenie phantom-`A` in the docstring). These predate the full-scale diff and
-> have not been reconciled; treat the full-scale Level-A result below as the
-> authoritative parity check.
+> PanGenie phantom-`A` in the docstring). These have not been reconciled.
 
-**Full-scale validation: done (Level A, 2026-05-29).** The in-house index was
-diffed against PanGenie's production index on the full 135-assembly pangenome
-across **all five chromosomes** with `scripts/diff_index_vs_pg.py`. Because both
-indexes are built from the **same inputs** (`pang_1001gplus_all.vcf.gz` +
-`TAIR10.chr.fa`, k=31), any difference is attributable to the indexers alone;
-the diff confirmed parity (ours is at worst a subset of PanGenie's k-mers per
-bubble, never a wrong k-mer).
+**Full-scale bubble-level comparison (Level A): no output on disk.** The plan was to
+diff the in-house index against PanGenie's production index bubble by bubble on the
+full 135-assembly pangenome, all five chromosomes, with
+`panel/pangenie_index/scripts/diff_index_vs_pg.py` (driver `rebuild_and_diff_index.sh`).
+The only run found (`logs/idx_rebuild_diff_34736203.{out,err}` in the project root) was cancelled at its
+time limit on 2026-05-31 while still rebuilding the index (stage 4), before any diff;
+its partial rebuild (`archive/pang_135_haploid_rebuild/`, Chr1-4 only) has no diff
+report. An earlier version of this section said Level A was done and confirmed parity;
+nothing on disk supports that.
 
-**Production now uses the in-house index.** After Level-A parity (above), the
-swap is live: `scripts/build_kmer_pa_arch3.sh` defaults to the in-house
-`ours_${CHR}_kmers.tsv.gz` (`INDEX=ours` → `data/kmer_pa_231_arch3_filt2inv`).
-The pang_135 superset guarantees every k-mer the panel needs is present, so the
-in-house index is a safe drop-in. The PanGenie-built index was kept only as a
-**reference comparator** (`scripts/compare_index_pg_vs_ours.py`, the Level-B
-downstream matrix check — parity confirmed) — `INDEX=pg sbatch
-scripts/build_kmer_pa_arch3.sh` rebuilds the same matrix off the PG index into
-`data/kmer_pa_231_arch3_pgidx_filt2inv` if ever needed again. With the swap
-settled, that 7.6 GB comparator matrix has been moved to
-`panel/pangenie_index/archive/kmer_pa_231_arch3_pgidx_filt2inv` (archived
-2026-07-07). The retired exploration (diploid byte-check, cap2x, the 2 Mb
-`pg_reference` panel, the comparison test scripts, and the original
-`INDEX_SWAP_STATE.md` working note) also lives under
-`panel/pangenie_index/archive/`.
+**Downstream matrix comparison (Level B): what the file shows.**
+`scripts/compare_index_pg_vs_ours.py` builds the arch3 K_pa off each index and compares
+the two matrices; output `analysis/panel_qc/index_pg_vs_ours_levelB.txt`:
 
-**Known issue (carried from the index swap, not yet fixed):** `build_kmers_tsv.py`
-writes the literal `nan` for empty bubbles; `src/build_kmer_pa.py` parses a
-`kmers.tsv.gz` field with `p[3].split(",") if p[3] else []`, which keeps `"nan"`
-as a bogus 3-char "k-mer". Harmless (never matches a real 31-mer) but pollutes
-the k-mer set; the one-line fix is to skip `"nan"` in the field parser. Fixing
-it changes the `kmer_pa` build output, so it is gated behind a rebuild.
+| chrom | k-mers ours / PG | shared (% of larger) | ours-only | PG-only | per-founder count corr. | script verdict |
+|---|---:|---:|---:|---:|---:|---|
+| Chr1 | 10,950,663 / 10,992,946 | 99.29% | 35,586 | 77,869 | 0.998741 | REVIEW |
+| Chr2 | 6,572,088 / 6,638,649 | 98.60% | 26,298 | 92,859 | 0.994339 | REVIEW |
+| Chr3 | 8,345,796 / 8,392,209 | 99.10% | 29,440 | 75,853 | 0.995232 | REVIEW |
+| Chr4 | 6,419,044 / 6,443,440 | 99.21% | 26,793 | 51,189 | 0.989297 | REVIEW |
+| Chr5 | 9,962,773 / 10,045,754 | 98.85% | 32,359 | 115,340 | 0.999019 | PASS |
+
+On 200,000 sampled shared k-mers per chromosome the founder carriers are identical
+(100% of cells and of columns). The script's PASS rule needs a count correlation
+>= 0.999, which only Chr5 meets. The closing line of the output ("PASS on all chroms
+=> ... same K_pa") is a fixed string the script always prints
+(`scripts/compare_index_pg_vs_ours.py:88`), not a result. The two indexes are therefore
+not identical: each side has k-mers the other lacks (26,298-35,586 ours-only per
+chromosome), and on shared k-mers they agree exactly.
+
+**Production uses the in-house index.** `scripts/build_kmer_pa_arch3.sh` (arch3) and
+`panel/arch3v2/build_kmer_pa_arch3v2.sh` (arch3v2, production) read the in-house
+`ours_${CHR}_kmers.tsv.gz` (arch3: `INDEX=ours` → `data/kmer_pa_231_arch3_filt2inv`;
+arch3v2 → `data/kmer_pa_231_arch3v2_filt2inv`). The PanGenie-built index was kept only
+as a **reference comparator** — `INDEX=pg sbatch scripts/build_kmer_pa_arch3.sh` rebuilds
+the arch3 matrix off the PG index into `data/kmer_pa_231_arch3_pgidx_filt2inv`; that
+7.6 GB comparator matrix was moved to
+`panel/pangenie_index/archive/kmer_pa_231_arch3_pgidx_filt2inv` (archived 2026-07-07).
+The retired exploration (diploid byte-check, cap2x, the 2 Mb `pg_reference` panel, the
+comparison test scripts, and the original `INDEX_SWAP_STATE.md` working note) also lives
+under `panel/pangenie_index/archive/`.
+
+**Fixed: the literal `nan` of empty bubbles.** `build_kmers_tsv.py` writes `nan` for a
+bubble with no unique k-mer. arch3's `build_kmer_pa.py` kept it as a bogus 3-character
+"k-mer"; `src/kmate/build_kmer_pa.py` now skips it (`p[3] != "nan"`), used for the
+arch3v2 build. Such a column is carried by no founder and was always removed by the
+production filter: neither `data/kmer_pa_231_arch3_filt2inv` nor
+`data/kmer_pa_231_arch3v2_filt2inv` contains a `nan` k-mer (all kept k-mers are 31 bp,
+checked 2026-10-23).
 
 ## 8. Default parameter table for paper methods
 

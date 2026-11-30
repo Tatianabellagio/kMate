@@ -1,31 +1,35 @@
 #!/usr/bin/env python
 """Build per-GENERATION per-sample AF matrices (snp / nonsnp / smallindel), float16.
 
-Reproduces analysis/grenenet_selection/common/results/gen_matrices/ DIRECTLY from the on-cluster
-af_store (no TSV re-read, no EM, no 1.6 TB rebuild). The 2,168 cohort samples
-are individual collection TIMEPOINTS spanning 3 generations; here each sample's
-compact per-sample AF vector is stacked into a per-generation matrix.
+Stacks the on-cluster af_store's per-sample AF vectors (no TSV re-read, no EM) into one
+matrix per (generation, kind). The cohort samples are individual collection TIMEPOINTS
+spanning 3 generations. Panel-aware (lib.PANEL): store and output come from lib, and the
+output directory carries the panel suffix (gen_matrices{lib.VSUF}).
 
-Validated byte-for-byte against the Jun-2026 Drive copy:
-  dtype  float16   (NaN = missing)
-  rows   pool_table() samples grouped by generation: gen1=897, gen2=763, gen3=508
-  kinds  snp        6,237,063 records (index_snp.npz)        all SNPs
-         nonsnp     2,252,583 records (index_nonsnp.npz)     all non-SNP
-         smallindel 2,026,115 records (index_smallindel.npz) non-SNP, |dlen| <= 50
+  dtype  float16   (NaN = missing; kMate leaves none)
+  rows   lib.pool_table() samples of that generation, in pool_table order. pool_table
+         drops lib.EXCLUDED_SITES (site 33) and the QC-excluded libraries.
+  kinds  snp        all SNP records          (index_snp.npz)
+         nonsnp     all non-SNP records      (index_nonsnp.npz)
+         smallindel non-SNP, |dlen| <= 50    (subset of index_nonsnp.npz)
+  (the sv kind, |dlen| > 50, is carved out of nonsnp by build_gen_matrix_sv.py)
 
-Outputs (--out, default analysis/grenenet_selection/common/results/gen_matrices):
-  gen{g}_{kind}_af.npy   float16 [n_samples_g x n_rec_kind]
-  gen{g}.rowmeta.csv     sampleid,site,plot,generation,flowerscollected,coverage
-  index_smallindel.npz   chrom,pos,ref_len,alt_len for the small-indel subset (once)
+Outputs (--out, default lib.GEA/common/results/gen_matrices{lib.VSUF}):
+  gen{g}_{kind}_af.npy       float16 [n_samples_g x n_rec_kind]
+  gen{g}.rowmeta.csv         sampleid,site,plot,generation,flowerscollected,coverage
+  {kind}_column_index.csv    col,chrom,pos,ref_len,alt_len (one row per column, positional
+                             copy of the af_store index; append_n_called_to_indexes.py adds n_called)
+  index_smallindel.npz       chrom,pos,ref_len,alt_len for the small-indel subset (once)
 
 Each (gen, kind) build is independent and idempotent (skips if the output exists
 with the right shape), so it shards cleanly across a SLURM array and resumes
-after preemption.
+after preemption. Environment: kmate.
 
 Usage:
   PY=/global/home/users/tbellg/miniforge3/envs/kmate/bin/python
   $PY analysis/grenenet_selection/common/build_gen_matrices.py --gens 1 --kinds snp
   $PY analysis/grenenet_selection/common/build_gen_matrices.py            # all gens, all kinds
+  (array: sbatch --array=1-9 analysis/grenenet_selection/common/build_gen_matrices_array.sh)
 """
 from __future__ import annotations
 import argparse, json, os, sys
@@ -68,6 +72,22 @@ def write_smallindel_index(store: str, out: str):
     return mask
 
 
+def write_column_index(kind: str, store: str, out: str, simask):
+    """{kind}_column_index.csv: one row per matrix column, positional copy of the af_store
+    index (atomic, PID-unique tmp; identical content if two tasks race)."""
+    path = f"{out}/{kind}_column_index.csv"
+    if os.path.exists(path):
+        return
+    ix = np.load(f"{store}/index_{'snp' if kind == 'snp' else 'nonsnp'}.npz")
+    m = simask if kind == "smallindel" else slice(None)
+    d = pd.DataFrame({k: ix[k][m] for k in ("chrom", "pos", "ref_len", "alt_len")})
+    d.insert(0, "col", np.arange(len(d)))
+    tmp = f"{path}.{os.getpid()}.tmp"
+    d.to_csv(tmp, index=False)
+    os.replace(tmp, path)
+    print(f"  wrote {path} ({len(d):,} columns)", flush=True)
+
+
 def n_records(kind: str, store: str, simask) -> int:
     meta = json.load(open(f"{store}/meta.json"))
     if kind == "snp":
@@ -90,6 +110,7 @@ def _done(path: str, n_rows: int, n_rec: int) -> bool:
 def build(gen: int, kind: str, store: str, out: str, simask):
     pt = lib.pool_table(store)
     sub = pt[pt.generation == gen].reset_index(drop=True)
+    assert len(sub) and not sub.site.astype(int).isin(lib.EXCLUDED_SITES).any()   # ⛔ site 33
     os.makedirs(out, exist_ok=True)
     # rowmeta (identical for all kinds of a generation) — atomic + PID-unique tmp
     # so the 3 same-gen array tasks don't corrupt it racing each other.
@@ -99,6 +120,7 @@ def build(gen: int, kind: str, store: str, out: str, simask):
     os.replace(rm_tmp, rm)
 
     n_rec = n_records(kind, store, simask)
+    write_column_index(kind, store, out, simask)
     out_path = f"{out}/gen{gen}_{kind}_af.npy"
     if _done(out_path, len(sub), n_rec):
         print(f"  gen{gen} {kind}: already done ({len(sub)} x {n_rec:,}) — skip",
@@ -127,10 +149,12 @@ def build(gen: int, kind: str, store: str, out: str, simask):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--store", default=lib.AF_STORE)
-    ap.add_argument("--out", default=f"{lib.GEA}/common/results/gen_matrices")
+    ap.add_argument("--out", default=f"{lib.GEA}/common/results/gen_matrices{lib.VSUF}")
     ap.add_argument("--gens", type=int, nargs="+", default=[1, 2, 3])
     ap.add_argument("--kinds", nargs="+", default=list(KINDS), choices=KINDS)
     args = ap.parse_args()
+    for d, what in ((args.store, "--store"), (args.out, "--out")):
+        lib.check_version_dir(d, what)                  # never mix panel versions (KMATE_PANEL)
     os.makedirs(args.out, exist_ok=True)
     # smallindel index + mask only when a smallindel kind is requested, so snp /
     # nonsnp tasks don't all pile onto the shared index write.

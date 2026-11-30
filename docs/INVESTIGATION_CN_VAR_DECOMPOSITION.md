@@ -1,5 +1,10 @@
 # Investigation report: var_pa decomposition bug + open-loop validation framework
 
+> **Historical investigation (banner added 2026-10-23).** This report is the 2026-05-19 investigation and is kept as
+> written. Its recommendation (Arch 1 primary, Arch 3 fallback) was not what was adopted: **Arch 3** became the
+> production decomposition (`panel/arch3/`), and since 2026-10-22 the production panel is **arch3v2**, Arch 3 with four
+> fixes (`panel/arch3v2/README.md`). For what is production now, read `docs/PIPELINE_STATE.md` §0, not this file.
+
 **Date:** 2026-05-19
 **Scope:** Audit of var_pa construction across v3 → v3qc → v3qc_v2 → v3qc_v3 panels; survey of decomposition tools; review of validation methodology; consolidated path forward.
 **Status:** Investigation complete. Implementation pending three open decisions (Section 11).
@@ -140,7 +145,7 @@ The bug became visible only when comparing cactus_em against an **independent** 
 
 `prepare-vcf-MC` → annotated multi-allelic VCF (per-ALT ID lists naming nested atomic variants) + biallelic catalog. PanGenie genotypes on the multi-allelic. `convert-to-biallelic.py` propagates per-sample GTs to biallelic catalog by **symbolic ID matching** — no alignment, correct convergence handling.
 
-Used in HPRC v1.0 + v1.1, Liao et al. 2023 *Nature*. The atomic-variant catalog itself is still built via vcfwave, so it inherits a ~0.8% under-coverage gap (pantree paper quantifies as 239,375 SNPs missing from HPRC).
+Used in HPRC v1.0 + v1.1, Liao et al. 2023 *Nature*. [Corrected 2026-10-24: our annotate_vcf.py does not use vcfwave and reproduces the catalogue exactly; the claim that follows is about HPRC's vcfwave release, not our pipeline.] The atomic-variant catalog itself is still built via vcfwave, so it inherits a ~0.8% under-coverage gap (pantree paper quantifies as 239,375 SNPs missing from HPRC).
 
 ### 5.3 Pool-seq pangenome AF estimation
 
@@ -193,7 +198,7 @@ var_pa, var_called
 Symbolic-ID-based propagation, field-tested by HPRC.
 
 **Pros:** smallest diff to current pipeline; production-tested in Liao et al. 2023.
-**Cons:** atomic-variant catalog still uses vcfwave internally → ~0.8% atomic variants missing.
+**Cons:** [corrected 2026-10-24: not true of our annotate_vcf.py, which does not call vcfwave] atomic-variant catalog still uses vcfwave internally → ~0.8% atomic variants missing.
 **Estimated cost:** 1–2 days.
 
 ### Arch 2 (PARALLEL COMPARISON): `pantree` (Salehi Nowbandegani et al. bioRxiv 2025-08)

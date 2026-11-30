@@ -1,21 +1,19 @@
 #!/usr/bin/env python
-"""How much of the genome is significant in the RAW (pre-WZA) per-record GEA?
+"""How much of the genome does the raw GEA call, under Bonferroni and under BH?  (diagnostic, not a paper table)
 
-Counterpart to class_peaks_overlap_table.py, which reports before/after-WZA counts.
-This one never touches WZA: it takes the per-record model p-values that WZA *would*
-aggregate, calls a clq0.9 tiling block a HIT when >=1 of its records of that class
-clears the bar, and converts hit blocks to base pairs -- so the output answers
-"what fraction of the genome does this scan call" rather than only "how many hits".
+Per (class x axis) of the production tables (tile_cr50: unmerged clq r2 = 0.9 tiling, raw LFMM p): a block is a HIT
+when >= 1 of its records/units of that class clears the bar; hit blocks are converted to base pairs, so the output
+answers "what fraction of the genome does this scan call" as well as "how many blocks". Bonferroni and BH-FDR side by
+side, each on the raw p and on a GIF-deflated twin (diagnostic only: the project reports raw p and states lambda).
 
-Reported per (class x axis): significant records, hit blocks, Mb, % of genome, and
-% of that class's own testable footprint. Bonferroni and BH-FDR side by side, each
-on the raw p and on its GIF-corrected twin, so the four thresholding regimes are
-comparable in one table without rerunning anything.
+The paper's significant-block counts come from genes/convergence/class_signal_counts.py (same rule, same tables; its
+Bonferroni block counts equal raw_bonf_blk here, checked 2026-10-20). This script adds only BH, GIF, Mb and lambda,
+read by notebooks/lfmm/gea_hit_landscape.ipynb section A3.
 
 CAVEATS THE OUTPUT CANNOT CARRY ITSELF
 --------------------------------------
-1. Raw p is UNCALIBRATED. Genomic inflation on this data is lambda ~1.7 median and
-   up to 2.7 (bio15/bio10/bio1); 19/20 axes have lambda>1. The `lam` column is in
+1. Raw p is UNCALIBRATED. Genomic inflation on tile_cr50 is lambda 1.64-1.83 median per
+   class and up to 3.27 (pc3) across the 22 axes. The `lam` column is in
    the output for exactly this reason -- report it beside any raw count. BH on raw
    p is not a candidate list: it calls 40-60% of the genome on the strong axes.
 2. Hit blocks are MUCH larger than average, so the Mb/% columns are size-driven.
@@ -36,13 +34,10 @@ CAVEATS THE OUTPUT CANNOT CARRY ITSELF
 SPAN RULE
 ---------
 Each block id owns exactly its own tiling interval (end_{i-1}, end_i]; block 0 owns
-[0, end_0] and the last owns (end_{n-2}, chrom_len]. Absent block ids are NOT
-absorbed by their neighbours: reblock_blockdef.py applies merge_small_blocks per
-class, so an id missing from a class mixes "merged into the previous block" with
-"this class has no record here", and the two are indistinguishable afterwards.
-Not absorbing keeps spans additive and bounded by the genome; the cost is that a
-merged block's bp is under-attributed. For sparse classes this is why `testable_mb`
-is far below the genome (sv occupies ~4.5k of 58,376 blocks) -- for a class-contrast
+[0, end_0] and the last owns (end_{n-2}, chrom_len]. Block ids absent from a class
+are blocks with no tested record of that class (tile_cr50 is unmerged), and they are not
+absorbed by their neighbours, so spans stay additive and bounded by the genome. For sparse
+classes this is why `testable_mb` is far below the genome (SV events occupy 8,955 blocks) -- for a class-contrast
 claim use the *_pcttest columns, not *_pctgen.
 
   PY=/global/home/users/tbellg/miniforge3/envs/kmate/bin/python
@@ -56,8 +51,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirna
 import lib
 
 MA = f"{lib.GEA}/r2_gea_nonsnp/phase1_replication/results/multiaxis"
-IND = f"{MA}/tile_cr50"        # production default; --indir overrides (old run: _superseded_pre_cr50/wza_in_clq09_tile)
-AXES = [f"bio{i}" for i in range(1, 20)] + ["pc1"]
+IND = f"{MA}/tile_cr50{lib.VSUF}"        # production default, the panel version's (KMATE_PANEL); --indir overrides (old run: _superseded_pre_cr50/wza_in_clq09_tile)
+AXES = [f"bio{i}" for i in range(1, 20)] + ["pc1", "pc2", "pc3"]   # the 22 production axes
 CLASSES = ["snp", "sv", "smallindel", "nonsnp"]
 CHROMS = ["Chr1", "Chr2", "Chr3", "Chr4", "Chr5"]
 CHROM_LEN = {"Chr1": 30427671, "Chr2": 19698289, "Chr3": 23459830,
@@ -89,7 +84,7 @@ def block_spans(r2=0.9):
     """bp owned by each clq{r2} tiling block id; sums to exactly the genome."""
     span = {}
     for ci, ch in enumerate(CHROMS, start=1):
-        f = f"{lib.CLQ_BLOCKS_DIR}/chr{ci}_clq{r2}_blocks_clq{r2}.tsv"
+        f = f"{lib.CLQ_BLOCKS_DIR}{lib.VSUF}/chr{ci}_clq{r2}_blocks_clq{r2}.tsv"   # the map tile_cr50{VSUF} was tiled on
         e = pd.read_csv(f, sep="\t").sort_values("start_pos")["end_pos"].to_numpy(np.int64)
         lo = np.concatenate([[0], e[:-1]])
         hi = np.concatenate([e[:-1], [CHROM_LEN[ch]]])
@@ -119,6 +114,7 @@ def main():
     out = args.out or (f"{MA}/raw_block_significance_{args.model}.csv" if tag == "wza_in_clq09_tile"
                        else f"{MA}/raw_block_significance_{args.model}_{tag}.csv")
     IND = args.indir
+    lib.check_version_dir(IND, "--indir")                # never mix panel versions (KMATE_PANEL)
     print(f"input: {IND}\noutput: {out}", flush=True)
 
     SPAN = block_spans()
@@ -182,7 +178,7 @@ def main():
         print(R.pivot(index="axis", columns="cls", values=col)
                .reindex(index=axes, columns=classes).to_string())
 
-    # union across axes: a block counts once if ANY of the 20 axes hits it. This is
+    # union across axes: a block counts once if ANY of the axes hits it. This is
     # the "how much of the genome does the whole scan implicate" number -- the
     # per-axis rows cannot be summed, since the same block recurs across the
     # correlated bioclim axes.
@@ -201,12 +197,12 @@ def main():
         u.append(row)
     U = pd.DataFrame(u)
     U.to_csv(out.replace(".csv", "_union.csv"), index=False)
-    print("\n===== UNION over the 20 axes (block hit by >=1 axis; NOT the sum of rows) =====")
+    print("\n===== UNION over the axes (block hit by >=1 axis; NOT the sum of rows) =====")
     print(U[["cls", "blocks_tested", "raw_bonf_blk", "raw_bonf_pct_of_tested",
              "raw_bonf_mb", "raw_bonf_pctgen", "raw_bh_blk", "raw_bh_pctgen",
              "gif_bonf_blk", "gif_bh_blk"]].to_string(index=False))
 
-    print("\n===== totals summed over 20 axes (record level) =====")
+    print("\n===== totals summed over the axes (record level) =====")
     print(R.groupby("cls")[["raw_bonf_rec", "raw_bh_rec", "gif_bonf_rec", "gif_bh_rec"]]
            .sum().reindex(classes).to_string())
     print(f"\nwrote {out}")

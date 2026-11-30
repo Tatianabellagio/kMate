@@ -20,7 +20,7 @@ months with nothing explaining it.
 | Script | What it does |
 |---|---|
 | `invariant_check.py` | Invariant-site audit across VCF + `V_pa` + `K_pa`. Matrix level is definitive, since that's the actual genotype matrix. |
-| `compare_index_pg_vs_ours.py` | Level-B equivalence check: our `K_pa` vs PanGenie's index, both built from the same arch3 `merged_231` VCF + REF and filtered identically. Answers whether our indexer is downstream-equivalent to PanGenie's. |
+| `compare_index_pg_vs_ours.py` | Level-B equivalence check: our `K_pa` vs PanGenie's index, both built from the same arch3 `merged_231` VCF + REF and filtered identically. Output `analysis/panel_qc/index_pg_vs_ours_levelB.txt`: carriers identical on sampled shared k-mers, 98.60-99.29% of k-mers shared, count correlation 0.989-0.999; verdict REVIEW on Chr1-4, PASS on Chr5 (its closing "PASS on all chroms" line is a fixed string, line 88). See `panel/pangenie_index/kmer_index_construction.md` §7. |
 | `compare_kmer_pa_dirs.py` | The generic form of the above — same metrics (k-mer set overlap, per-founder count correlation, carrier agreement on shared k-mers) between any two `kmer_pa` dirs. |
 | `nocap_chr1_canary.sh` | Chr1 canary run for the no-cap k-mer indexing regime. |
 | `panel_stats_for_paper.py` | Per-chrom and genome-wide panel + kMate-input statistics for the manuscript. Backs `analysis/panel_qc/panel_stats/PANEL_STATS.md`. |

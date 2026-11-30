@@ -34,20 +34,23 @@ inflates for both sequences equally.
 
 Sequence sources (same coordinates as everything else in this tree):
   reference  TAIR10.chr.iupacN.fa -- the pangenome backbone, so positions match our panel
-  alleles    panel/arch3/chr{N}/merged_231_chr{N}_final.vcf.gz (REF/ALT as called)
+  alleles    lib.panel_vcf(chrom): panel/{lib.PANEL}/chr{N}/merged_231_chr{N}_final.vcf.gz (REF/ALT as called)
 
-Outputs -> results/tfbs/
+Outputs -> results{lib.VSUF}/tfbs/ (lib.CONV_RESULTS; KMATE_PANEL)
   <sym>_hits.csv       every FIMO hit kept, both sequences, in reference coordinates
   <sym>_turnover.csv   one row per motif site that differs between the alleles
   turnover_summary.csv one row per candidate (counts + the TF families gained/lost)
 
 Usage:
-  python tfbs_turnover.py --genes FUS3,GPX6,AT4G13200 [--pad 400] [--thresh 1e-4]
+  python tfbs_turnover.py --genes ALA6,ERD7 [--pad 400] [--thresh 1e-4]
+  Each symbol is read from results{lib.VSUF}/candidates/<SYM>.json (the dossier's resolved lead).
 env: kmate for this script; FIMO comes from the `meme` env (--fimo to override).
 """
 from __future__ import annotations
 
 import argparse
+import collections
+import json
 import os
 import re
 import subprocess
@@ -61,10 +64,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.abspath(os.path.join(HERE, "..", "..")))
 import lib                                                       # noqa: E402
 
-OUT = f"{HERE}/results/tfbs"
+OUT = f"{lib.CONV_RESULTS}/tfbs"                                  # the panel version's (KMATE_PANEL)
 REF_FA = ("/global/scratch/users/tbellg/pang/pang_1001gplus/"
           "20260209_Exposito-Alonso/chr_only/TAIR10.chr.iupacN.fa")
-PANEL = f"{lib.PROJ}/panel/arch3"
 MOTIFS = f"{lib.PROJ}/data/motifs/Ath_TF_binding_motifs.meme"
 FAMILY = f"{lib.PROJ}/data/motifs/Ath_TF_binding_motifs_information.txt"
 FIMO = "/global/home/users/tbellg/miniforge3/envs/meme/bin/fimo"
@@ -104,34 +106,46 @@ def repeat_tract(s: str, min_units: int = 5) -> bool:
     return False
 
 
-def candidates(genes: list[str]) -> pd.DataFrame:
-    """Resolve symbols/AGIs against the current review tables -> one row per candidate."""
-    R = f"{HERE}/results"
-    frames = []
-    T = pd.read_csv(f"{R}/screen_top_loci_ownaxis.csv")
-    frames.append(T.assign(set="GEA_ownaxis")[
-        ["target_gene", "symbol", "chrom", "pos", "ref_len", "alt_len", "ftier", "set"]])
-    G = pd.read_csv(f"{R}/screen_gwas_rescreen_v2.csv")
-    frames.append(G.assign(set="GWAS")[
-        ["target_gene", "symbol", "chrom", "pos", "ref_len", "alt_len", "ftier", "set"]])
-    S = pd.read_csv(f"{R}/screen_3criteria.csv")
-    V = pd.read_csv(f"{R}/screen_visual_review.csv")
-    r1 = V.merge(S[["store_row", "ftier"]], on="store_row", how="left", suffixes=("", "_s"))
-    frames.append(r1.assign(set="round1", symbol=r1.sym)[
-        ["target_gene", "symbol", "chrom", "pos", "ref_len", "alt_len", "ftier", "set"]])
-    C = pd.concat(frames, ignore_index=True).drop_duplicates(
-        ["target_gene", "chrom", "pos", "ref_len", "alt_len"])
-    want = {g.strip().upper() for g in genes}
-    sel = C[C.symbol.astype(str).str.upper().isin(want) | C.target_gene.str.upper().isin(want)]
-    missing = want - set(sel.symbol.astype(str).str.upper()) - set(sel.target_gene.str.upper())
+Row = collections.namedtuple("Row", "symbol target_gene chrom pos ref_len alt_len ftier set")
+
+
+def candidate_row(c: dict) -> Row:
+    """run_one's input from a dossier config (results/candidates/<SYM>.json, candidate_dossier.py)."""
+    return Row(c["sym"], c["gene"], c["chrom"], int(c["pos"]), int(c["ref_len"]), int(c["alt_len"]), "", "dossier")
+
+
+def candidates(genes: list[str]) -> list[Row]:
+    """Symbols -> the variant each gene's dossier draws (results/candidates/<SYM>.json)."""
+    rows, missing = [], []
+    for g in genes:
+        f = f"{lib.CONV_RESULTS}/candidates/{g.strip()}.json"
+        if os.path.exists(f):
+            rows.append(candidate_row(json.load(open(f))))
+        else:
+            missing.append(g)
     if missing:
-        print(f"  not found in the candidate tables: {sorted(missing)}")
-    return sel
+        print(f"  no dossier config (run candidate_dossier.py resolve): {missing}")
+    return rows
+
+
+def clean_counts(tag: str) -> tuple[int, int, str]:
+    """(n LOST, n GAINED, LOST families) from run_one's <tag>_turnover.csv in OUT, repeat-tract matches removed
+    (the AT4G13200 lesson). Moved here from tfbs_pool.py (2026-10-18), unchanged."""
+    H = pd.read_csv(f"{OUT}/{tag}_hits.csv")
+    f = f"{OUT}/{tag}_turnover.csv"
+    T = pd.read_csv(f) if os.path.exists(f) and os.path.getsize(f) > 1 else pd.DataFrame()
+    rep = set(map(tuple, H[H.kept & H.repeat_tract][["motif", "strand", "gstart"]].values))
+    if not len(T):
+        return 0, 0, ""
+    ok = [(m, s, g) not in rep for m, s, g in zip(T.motif, T.strand, T.gstart)]
+    T = T[ok]
+    L, G = T[T.effect == "LOST"], T[T.effect == "GAINED"]
+    return len(L), len(G), ",".join(sorted(set(L.family.astype(str))))
 
 
 def fetch_allele(chrom: str, pos: int, ref_len: int, alt_len: int):
     """REF/ALT sequences of the panel record with these lengths at this position."""
-    vcf = f"{PANEL}/{chrom.lower()}/merged_231_{chrom.lower()}_final.vcf.gz"
+    vcf = lib.panel_vcf(chrom)                                    # the panel version's VCF
     with pysam.VariantFile(vcf) as vf:
         for rec in vf.fetch(chrom, pos - 1, pos):
             if rec.pos != pos:
@@ -171,9 +185,11 @@ def map_to_ref(p: int, off: int, len_ref: int, len_alt: int, seq: str):
     return p + len_ref - len_alt
 
 
-def run_one(r, pad: int, thresh: float, fimo_bin: str, fa_ref) -> dict | None:
+def run_one(r, pad: int, thresh: float, fimo_bin: str, fa_ref, alleles=None) -> dict | None:
+    """`alleles` = (REF, ALT) sequences to use instead of the first panel record with r's lengths (an event's members
+    can share lengths but differ in sequence; tfbs_event_union.py passes each member explicitly)."""
     chrom, pos = r.chrom, int(r.pos)
-    ref_a, alt_a = fetch_allele(chrom, pos, int(r.ref_len), int(r.alt_len))
+    ref_a, alt_a = alleles if alleles else fetch_allele(chrom, pos, int(r.ref_len), int(r.alt_len))
     if ref_a is None:
         print(f"  {r.symbol}: no panel record with these allele lengths -- skipped")
         return None
@@ -294,8 +310,7 @@ def main():
     os.makedirs(OUT, exist_ok=True)
     fa_ref = pysam.FastaFile(REF_FA)
     print(f"TFBS turnover, FIMO p<{a.thresh}, q<{Q_MAX}, +-{a.pad} bp:")
-    rows = [x for x in (run_one(r, a.pad, a.thresh, a.fimo, fa_ref) for r in C.itertuples())
-            if x]
+    rows = [x for x in (run_one(r, a.pad, a.thresh, a.fimo, fa_ref) for r in C) if x]
     if rows:
         S = pd.DataFrame(rows)
         out = f"{OUT}/turnover_summary.csv"

@@ -99,7 +99,6 @@ panel/pangenie_genotyping/data/tmp_genotype/
 panel/pangenie_genotyping/data/tmp_loo_genotype/
 # but keep the small auxiliary id lists + READMEs
 !panel/pangenie_genotyping/data/v3/
-!panel/pangenie_genotyping/data/merged/cactus_overlap_80.txt
 !panel/pangenie_genotyping/data/merged/README*.md
 # keep per-SV summary tsv.gz outputs (small, useful)
 !preprocess_qc/output/ld/per_sv_max_r2_*.tsv.gz
@@ -339,6 +338,17 @@ analysis/grenenet_selection/archive_gea/extras/driver_passenger/results/
 analysis/grenenet_selection/archive_gea/wza/investigation/deinflate/*_scores.csv
 analysis/grenenet_selection/archive_gea/wza/investigation/deinflate/functional_themes_site.csv
 analysis/grenenet_selection/archive_gea/wza/investigation/deinflate/inputs/
+# --- 2026-10-18: frozen candidate-list code and data moved to archive_convergence/, retired expression code and outputs
+# to archive_expression/ (each mirrors the old layout; MANIFEST.csv inside). Same policy as archive_gea: archived DATA is
+# never stageable (the literal rules for the old locations stop matching after a move; ~800 MB of signed-LFMM tables,
+# old result tables and dossier-plot backups would otherwise be exposed). Code and README / MANIFEST stay visible. ---
+analysis/grenenet_selection/archive_convergence/**/results/
+analysis/grenenet_selection/archive_convergence/genes/convergence/lfmm_signed/
+analysis/grenenet_selection/archive_convergence/genes/convergence/RM_*/
+analysis/grenenet_selection/archive_convergence/genes/top_candidates/
+analysis/grenenet_selection/archive_convergence/notebooks/
+analysis/grenenet_selection/archive_convergence/genes/convergence/event_gea/sv_units_context.csv.gz
+analysis/grenenet_selection/archive_expression/**/results/
 # rerun_kfw_hb: production AF store, per-sample TSVs (mirrors old results/**/*.tsv rule)
 analysis/grenenet_selection/common/rerun_kfw_hb/**/*.tsv
 # sv_adaptive/: LIVE output dir for the s_*/parallelism/picmin/temporal_* SV-selection
@@ -422,8 +432,6 @@ benchmarks/archive/speed_benchmark_abandoned/results/*.bai
 benchmarks/archive/speed_benchmark_abandoned/results/*.tsv
 benchmarks/archive/speed_benchmark_abandoned/results/*_frequency.txt
 # founder-h investigation logs (h_uncertainty/, h_accuracy/, vs_hapfire/ecotype_resolution/)
-benchmarks/founder_h_uncertainty/logs/
-benchmarks/founder_h_accuracy/logs/
 benchmarks/vs_hapfire/ecotype_resolution/logs/
 benchmarks/p231/logs/
 benchmarks/p80/logs/
@@ -560,3 +568,16 @@ analysis/grenenet_selection/genes/convergence/event_gea/**/*.csv.gz
 analysis/grenenet_selection/genes/convergence/event_gea/**/*.npy
 analysis/grenenet_selection/genes/convergence/event_gea/**/*_units.csv
 analysis/grenenet_selection/genes/convergence/lfmm_signed/**/*.csv.gz
+# 2026-10-30: FLC at a 0.30 call-rate floor; genome-wide scan outputs, regenerable with genes/flc_callrate/submit_cr30.sh
+analysis/grenenet_selection/genes/flc_callrate/results/
+
+# 2026-10-05: v2 candidate catalog -- per-gene locus extracts and TF-motif scans are regenerable
+# (v2/locus_data.py --all); the figure tree genes/figures_v2/ is ignored below except INDEX.csv / README.md.
+analysis/grenenet_selection/genes/convergence/results/candidate_list_v2_events_cr50/locus/
+analysis/grenenet_selection/genes/convergence/results/candidate_list_v2_events_cr50/tfbs/
+# v2 figure tree: only INDEX.csv and README.md are tracked (same rule as genes/figures/)
+analysis/grenenet_selection/genes/figures_v2/*
+!analysis/grenenet_selection/genes/figures_v2/INDEX.csv
+!analysis/grenenet_selection/genes/figures_v2/README.md
+# 2026-10-31: bubble-size accuracy study; per-founder per-bubble counts, regenerable with big_bubbles/submit.sh
+analysis/panel_qc/pangenie_accuracy/big_bubbles/results/

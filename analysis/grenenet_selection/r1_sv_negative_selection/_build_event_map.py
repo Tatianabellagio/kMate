@@ -38,8 +38,7 @@ import edlib
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import lib
 
-PANEL = "/global/scratch/users/tbellg/kmate/panel/arch3"
-OUT = f"{lib.GEA}/r1_sv_negative_selection/results/sv_adaptive"
+OUT = lib.SV_ADAPTIVE           # the panel version's SV layer (KMATE_PANEL; arch3: results/sv_adaptive)
 SV_BP, K, LEN_TOL, RO_MIN = 50, 15, 0.9, 0.9
 J_MIN = float(os.environ.get("EVENT_J", 0.5))
 J_SENS = (0.3, 0.8)
@@ -108,7 +107,7 @@ def sv_records(ch, want):
     """Stream the merged panel VCF; for SV columns in `want` return pos, ref, inserted seq."""
     out = {}
     i = 0
-    with gzip.open(f"{PANEL}/{ch.lower()}/merged_231_{ch.lower()}_final.vcf.gz", "rt") as fh:
+    with gzip.open(lib.panel_vcf(ch), "rt") as fh:
         for line in fh:
             if line[0] == "#":
                 continue
@@ -131,7 +130,7 @@ def main():
     for ch in lib.CHROMS:
         cols, bub = BM[f"{ch}_rec"], BM[f"{ch}_bubble"]
         R = sv_records(ch, set(cols.tolist()))
-        vp = sp.load_npz(f"{lib.PROJ}/panel/arch3/{ch.lower()}/var_pa_231_arch3_{ch.lower()}.var_pa.npz").tocsc()
+        vp = sp.load_npz(f"{lib.var_pa_prefix(ch)}.var_pa.npz").tocsc()
         ncar = np.asarray((vp[:, cols] > 0).sum(0)).ravel()
         ev = np.full(cols.size, -1, np.int64); nxt = 0
         sens = {j: 0 for j in J_SENS}

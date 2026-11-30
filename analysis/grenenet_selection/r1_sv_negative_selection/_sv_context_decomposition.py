@@ -16,11 +16,10 @@ one at a time:
   * filter  -- `n_carriers` / `n_called` over the 231 founders (the burden model's >=2 / >=90% floor)
                in the panel table, and `MAF` (the GEA's pool frequency -- a different denominator, not
                the founder frequency) in the GEA table.
-  * rule    -- `context` is the burden rule (`_sv_sfs_context.context`: CDS > UTR > intron > TE >
-               promoter <=1kb > intergenic); `tier` is the GEA rule
-               (`screen_sig_blocks.classify`). Since the 1 kb / TE-above-promoter standardisation the
-               two agree on precedence and window; `tier` differs only by carrying an `exon_noncoding`
-               tier and splitting intergenic into proximal / gene desert.
+  * rule    -- one rule since 2026-10-19 (`lib.locate`: CDS > UTR > intron > TE > promoter <=1kb >
+               intergenic, an SV by its two flanking bases). `context` is the catalogue's; `tier` is the
+               GEA screen's label for the same call (`screen_sig_blocks.classify`, intergenic split into
+               proximal / gene desert), so the rule step of the cascade is now empty by construction.
 
 SV records are `|alt_len - ref_len| > 50`, matching PANEL_STATS and `_sv_sfs_context.SV_BP`, so the row
 count reconciles with the panel-stats variant-class figure (226,468).
@@ -31,11 +30,10 @@ records can share a position AND both lengths and differ only in the inserted/de
 Chr1:352683 carries three separate 301 bp insertions, MAF 0.054 / 0.128 / 0.061). That is the
 chrom:pos multiallelic trap one level deeper, and any merge on this tuple fans rows out.
 
-Both context rules are pure functions of (chrom, pos, ref_len), so no join is needed: the burden rule is
-recomputed directly on the GEA's own rows. Two tables are written -- `..._panel.csv.gz` (every panel SV
-record, burden rule, founder carriers/called, truvari event) and `..._gea.csv.gz` (the GEA's tested
-records carrying BOTH rules). Within a duplicate tuple every row gets the same context under either
-rule, which is correct: they sit at the same place.
+The GEA rows are matched to the catalogue on the integer unit id (its first record, `rec0`), never on
+that tuple. Two tables are written -- `..._panel.csv.gz` (every panel SV record, its location,
+founder carriers/called, truvari event) and `..._gea.csv.gz` (the GEA's tested events with the
+catalogue's context and the screen's tier).
 
 Env: kmate. Writes results/sv_adaptive/sv_context_decomposition_{panel,gea}.csv.gz.
 """
@@ -57,7 +55,6 @@ EV_UNITS = f"{lib.GEA}/genes/convergence/event_gea/sv_gen9_units.csv"        # M
 CR50_UNITS = f"{lib.GEA}/genes/convergence/event_gea/cr50/sv_gen9_units.csv"  # MAF + call rate
 EVENT_UNITS_NPZ = f"{lib.GEA}/r1_sv_negative_selection/results/sv_adaptive/nonsnp_event_units.npz"
 SV_BP = 50
-KEY = ["chrom", "pos", "ref_len", "alt_len"]
 
 
 def main():
@@ -74,8 +71,7 @@ def main():
         sv = np.where(np.abs(dl) > SV_BP)[0]
 
         # burden-rule context, vectorized over the SV records of this chromosome
-        ctx = sc.context(IV, np.full(sv.size, C, dtype=object), pos[sv],
-                         pos[sv] + np.maximum(rl[sv] - 1, 0))
+        ctx = sc.locate(IV, np.full(sv.size, C, dtype=object), pos[sv], rl[sv], al[sv], meta["ref"][sv], meta["alt"][sv])
 
         # per-record carriers / called over the 231 founders
         vp = sp.load_npz(f"{base}.var_pa.npz").tocsc()[:, sv]
@@ -108,27 +104,17 @@ def main():
     G = pd.read_csv(EV_UNITS)
     G["kind"] = np.where(G.dlen < 0, "deletion", "insertion")
 
-    # burden rule, recomputed on each event's representative record (no join -- both rules are
-    # pure functions of (chrom, pos, ref_len), and the 4-tuple is not a record key)
-    gctx = np.empty(len(G), dtype=object)
-    for C, idx in G.groupby("chrom").groups.items():
-        i = np.asarray(idx)
-        p = G.pos.to_numpy(np.int64)[i]; r = G.ref_len.to_numpy(np.int64)[i]
-        gctx[i] = np.array(sc.CTX)[sc.context(IV, np.full(i.size, C, dtype=object),
-                                              p, p + np.maximum(r - 1, 0))]
-    G["context"] = gctx
-
-    # GEA rule, same call as annotate_gea_universe.py. Since the project standardised on ONE rule
-    # (promoter <= 1 kb, TE above promoter) the GEA and burden classifiers now agree on precedence and
-    # on the window; what remains are the GEA's extra `4_exon_noncoding` tier and its split of
-    # intergenic into proximal / gene desert, which are finer labels, not a different ordering.
-    # The second promoter window is gone -- there is nothing left to vary.
+    # location, read from the catalogue by the event's key (`{chrom}|{rec0}`, its first record), never re-derived; and the
+    # GEA screen's tier, which since 2026-10-19 is the same rule (`lib.locate`) in that screen's labels (intergenic split
+    # into proximal / gene desert), computed on the same catalogue flanks
+    U0 = np.load(EVENT_UNITS_NPZ, allow_pickle=True)
+    key = G.chrom.astype(str) + "|" + U0["rec0"][G.unit.to_numpy(np.int64)].astype(str)
+    G["context"] = pd.read_csv(f"{OUT}/sv_event_catalog.csv", usecols=["key", "context"]).set_index("key").context.reindex(key).to_numpy()
+    assert G.context.notna().all(), "an SV event unit is missing from the catalogue"
     sys.path.insert(0, f"{lib.GEA}/genes/dissection")
     import screen_sig_blocks as S
-    base = G[["chrom", "pos", "ref_len"]].copy()
-    base["alt_len"] = base.ref_len                 # classify reads only the REF span
-    assert S.PROM_BP == 1000, "screen_sig_blocks.PROM_BP must be the project-wide 1 kb"
-    G["tier"] = S.classify(base.copy())[0]["tier"].to_numpy()
+    base = G[["unit", "chrom", "pos", "ref_len"]].assign(alt_len=G.ref_len + G.dlen)
+    G["tier"] = S.classify(base)[0]["tier"].to_numpy()
 
     # founder call rate, from the burden model's OWN catalogue, so both arms of the cascade use
     # one definition (union of the event's member records -- _sv_event_catalog.py:49, which is

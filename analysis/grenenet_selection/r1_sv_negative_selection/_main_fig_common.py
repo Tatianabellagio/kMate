@@ -1,13 +1,19 @@
 #!/usr/bin/env python
 """Shared pieces of the three main-figure builders (`_build_main_fig{1,2,3}_nb.py`): the setup cell,
 the GrENE-Net allele-frequency data block (kMate pool frequencies, matching, load statistic, cached
-matched-SNP null) and the build/execute helper. `basic` env."""
-import os
+matched-SNP null) and the build/execute helper. `basic` env.
+
+`code_setup` takes its panel-dependent paths from lib.py (KMATE_PANEL): the builder writes the panel version's SV layer
+(lib.SV_ADAPTIVE; arch3: results/sv_adaptive) and the panel-independent folder (lib.SV_ADAPTIVE_SHARED) into the
+notebook as G and G_SHARED. `code_setup_burden` still hard-codes the arch3 layer; its builders are not panel-aware."""
+import os, sys
 import nbformat as nbf
 from nbformat.v4 import new_notebook, new_markdown_cell, new_code_cell
 from nbconvert.preprocessors import ExecutePreprocessor
 HERE = os.path.dirname(os.path.abspath(__file__))
 NBDIR = os.path.join(os.path.dirname(HERE), "notebooks")
+sys.path.insert(0, os.path.dirname(HERE))
+import lib                                      # noqa: E402  (KMATE_PANEL guard: refuses builders not in lib.PANEL_AWARE)
 
 code_setup = r"""
 import os
@@ -16,7 +22,12 @@ from scipy import stats
 import statsmodels.api as sm
 from matplotlib.ticker import PercentFormatter
 plt.rcParams.update({'figure.dpi':120,'font.size':8,'axes.linewidth':0.6,'savefig.bbox':'tight'})
-G=os.path.abspath(os.path.join(os.getcwd(),"..","r1_sv_negative_selection","results","sv_adaptive"))
+_d=os.getcwd()                                  # the tree root, found from wherever the notebook runs (notebooks/ or a
+while not os.path.isdir(os.path.join(_d,"r1_sv_negative_selection")):   # topic subfolder): getcwd()/.. broke when the
+    if os.path.dirname(_d)==_d: raise RuntimeError("no grenenet_selection root above "+os.getcwd())  # notebooks moved
+    _d=os.path.dirname(_d)                      # into burden_rate/, burden_count/, lfmm/ ... (2026-10-14)
+GSROOT=_d
+@@PANEL_PATHS@@
 CTX=["CDS","UTR","intron","TE","promoter","intergenic"]
 KC={"snp":"0.15","indel":"0.62","ins":"#D95F02","del":"#1B9E77"}; KL={"snp":"SNPs","indel":"short indels","ins":"insertions","del":"deletions"}
 OC={"cold-specific":"#2166AC","shared":"0.45","warm-specific":"#B2182B"}
@@ -26,6 +37,8 @@ def style(ax,axis="both"):
 def panel(ax,letter): ax.annotate(letter,xy=(-0.12,1.04),xycoords="axes fraction",fontsize=11,fontweight="bold")
 rng=np.random.default_rng(0)
 D=pd.read_csv(f"{G}/sv_event_catalog.csv"); PALL=np.load(f"{G}/sv_event_catalog_p_poolaf.npy")   # kMate pool allele frequencies (seed mix + each garden)
+GC_=pd.read_csv(f"{G}/sv_event_gcargo.csv",usecols=["key","cls","cls5"]).set_index("key")   # what each event carries (_sv_gcargo_classes.py)
+D["cls"]=D.key.map(GC_.cls); D["cls5"]=D.key.map(GC_.cls5)
 ok=D.passes.to_numpy(); E=D[ok].reset_index(drop=True); PE=PALL[ok]
 CS=np.load(f"{G}/classic_sfs.npz"); M=int(CS["M"])
 def maf(name): c=CS[f"{name}_c"].astype(float); k=CS[f"{name}_k"].astype(float); f=c/k; return np.minimum(f,1-f)
@@ -81,20 +94,29 @@ def tajD_ci(names,B=300):
     else: bs=[D(rng.choice(h,h.size)) for _ in range(B)]
     return d,np.percentile(bs,2.5),np.percentile(bs,97.5)
 print(f"events passing: {len(E):,} ({(E.kind=='ins').sum():,} insertions, {(E.kind=='del').sum():,} deletions)")
-# robustness checks (`_sv_main_figures_checks.py`): matched-SNP-set null for the load statistic, founder
-# origin in the burden model, spectra without singletons
-CKM=pd.read_csv(f"{G}/main_fig_checks_lmm.csv").set_index("check")
-CKS=pd.read_csv(f"{G}/main_fig_checks_nosingleton.csv")
 pfmt=lambda p: "p < 0.001" if p<=0.001 else f"p = {p:.2g}"
 """
+_PANEL_PATHS = (f"PANEL={lib.PANEL!r}   # written by _main_fig_common.py from lib.py (KMATE_PANEL)\n"
+                f"G={lib.SV_ADAPTIVE!r}   # the panel version's SV layer\n"
+                f"G_SHARED={lib.SV_ADAPTIVE_SHARED!r}   # panel-independent tables (context_genome_share.csv)")
+code_setup = code_setup.replace("@@PANEL_PATHS@@", _PANEL_PATHS)
 
 code_grenenet = r"""
 GS=np.load(f"{G}/garden_af_event.npz"); PV=GS["p"].astype(np.float64); KD=GS["kind"].astype(str); CX=GS["ctx"]; ZN=GS["zone"].astype(str); ORG=GS["origin"].astype(str); BIO=GS["bio1"]
-NCAR=GS["n"].astype(int); BQ=np.quantile(GS["b1"][KD=="snp"],[0.2,0.4,0.6,0.8]); QCL=np.digitize(GS["b1"],BQ)          # carrier-climate quintile (edges from SNPs)
+NCAR=GS["n"].astype(int); B1V=GS["b1"]; NCV,NWV=GS["nc"],GS["nw"]
+# POLARITY="minor" (set before this cell): every variant -- SNP, indel, SV -- by its MINOR allele among its called founders
+# (`_sv_garden_af.py` minor fields): frequency p where the non-Col-0 allele is minor, else 1 - p; carrier count, climate and
+# origin class of the minor allele's carriers; insertions and deletions pooled as kind "sv" (KD0 keeps ins / del); variants
+# whose minor allele is carried by < 2 founders are dropped (kind "drop"). Default: the non-Col-0 allele, as before.
+POL_=globals().get("POLARITY","nonref"); KD0=KD.copy()
+if POL_=="minor":
+    PV=np.where(GS["minor_nonref"][:,None],PV,1-PV); NCAR=GS["mn"].astype(int); B1V=GS["b1m"]; NCV,NWV=GS["nc_m"],GS["nw_m"]
+    ORG=GS["origin_m"].astype(str); KD=np.where(np.isin(KD,["ins","del"]),"sv",KD); KD=np.where(NCAR>=2,KD,"drop")
+BQ=np.quantile(B1V[KD=="snp"],[0.2,0.4,0.6,0.8]); QCL=np.digitize(B1V,BQ)          # carrier-climate quintile (edges from SNPs)
 CB=np.array([2,3,4,5,6,8,11,16,26,51,1000])
 CELLX=NCAR*10+QCL                                   # exact match: same number of carrier founders x same carrier-climate quintile
 CELLB=np.digitize(NCAR,CB)*10+QCL                   # fallback: carrier-count bin x quintile, used only when the exact cell holds no SNP
-SH=(GS["nc"]>0)&(GS["nw"]>0); zc=np.where(ZN=="cold","#2166AC",np.where(ZN=="hot","#B2182B","0.6"))
+SH=(NCV>0)&(NWV>0); zc=np.where(ZN=="cold","#2166AC",np.where(ZN=="hot","#B2182B","0.6"))
 CATZ=np.full(int(GS["cat_row"].max())+1,-1); CATZ[GS["cat_row"][GS["cat_row"]>=0]]=np.where(GS["cat_row"]>=0)[0]   # catalog row -> row here
 def matched_snps(ms,mn,cx=None,cb=None):
     # every event is compared with ALL SNPs of the comparison set in its cell (default: carrier count x climate quintile, CELLX;
@@ -132,18 +154,31 @@ def null_p(obs,null,two_sided=False):
     return (np.abs(null-null.mean())>=abs(obs-null.mean())).mean() if two_sided else (null<=obs).mean()
 import hashlib
 def matched_null(ms,mn,ndraw=1000,seed=1):
-    key=hashlib.md5(np.packbits(np.asarray(ms)).tobytes()+np.packbits(np.asarray(mn)).tobytes()+f"exact_{ndraw}_{seed}_{PV.shape}_{os.path.getmtime(f'{G}/garden_af_event.npz')}".encode()).hexdigest()[:16]
+    key=hashlib.md5(np.packbits(np.asarray(ms)).tobytes()+np.packbits(np.asarray(mn)).tobytes()+f"exact_{ndraw}_{seed}_{PV.shape}_{POL_}_{os.path.getmtime(f'{G}/garden_af_event.npz')}".encode()).hexdigest()[:16]
     os.makedirs(f"{G}/cache",exist_ok=True); f=f"{G}/cache/null_{key}.npy"
     if os.path.exists(f): return np.load(f)
     out=_matched_null_compute(ms,mn,ndraw,seed); np.save(f,out); return out
 """
 
 
+# where each notebook lives now that notebooks/ is split into topic folders (2026-10-14). Builders passing a bare name
+# used to write it to notebooks/ itself, beside the live copy in its folder; count notebooks go to burden_count/.
+NB_HOME = {"sv_main_fig1.ipynb": "panel_description", "gea_te_cargo.ipynb": "lfmm", "sv_allele_change_te.ipynb": "TE_cds"}
+
+
+def nb_path(name):
+    if "/" not in name:
+        if name.endswith("_count.ipynb"): name = f"burden_count/{name}"
+        elif name in NB_HOME: name = f"{NB_HOME[name]}/{name}"
+    return os.path.join(NBDIR, name)
+
+
 def build(name, cells):
     nb = new_notebook(cells=cells)
+    out = nb_path(name)
+    os.makedirs(os.path.dirname(out), exist_ok=True)
     ep = ExecutePreprocessor(timeout=1800, kernel_name="basic", startup_timeout=180)
-    ep.preprocess(nb, {"metadata": {"path": NBDIR}})
-    out = os.path.join(NBDIR, name)
+    ep.preprocess(nb, {"metadata": {"path": os.path.dirname(out)}})    # run where it lives, as Jupyter would
     with open(out, "w") as f:
         nbf.write(nb, f)
     print(f"[built+executed] {out}")
@@ -157,7 +192,12 @@ import os, glob
 import numpy as np, pandas as pd, matplotlib as mpl, matplotlib.pyplot as plt
 from scipy import stats
 plt.rcParams.update({"figure.dpi":120,"font.size":8,"axes.linewidth":0.6,"savefig.bbox":"tight","legend.frameon":False})
-G=os.path.abspath(os.path.join(os.getcwd(),"..","r1_sv_negative_selection","results","sv_adaptive")); os.makedirs(f"{G}/plots",exist_ok=True)
+_d=os.getcwd()                                  # the tree root, found from wherever the notebook runs (notebooks/ or a
+while not os.path.isdir(os.path.join(_d,"r1_sv_negative_selection")):   # topic subfolder): getcwd()/.. broke when the
+    if os.path.dirname(_d)==_d: raise RuntimeError("no grenenet_selection root above "+os.getcwd())  # notebooks moved
+    _d=os.path.dirname(_d)                      # into burden_rate/, burden_count/, lfmm/ ... (2026-10-14)
+GSROOT=_d
+G=f"{GSROOT}/r1_sv_negative_selection/results/sv_adaptive"; os.makedirs(f"{G}/plots",exist_ok=True)
 # colours: insertions forest green, deletions orange, SNPs grey; dark -> light = coding -> promoter -> intergenic
 # (no blue or red: those are the garden-temperature scale)
 PAL={"snp_CDS":"0.25","snp_promoter":"0.45","snp_intergenic":"0.65",
@@ -169,7 +209,7 @@ def style(a,axis="x"):
 def panel(a,letter,x=-0.08,y=1.04): a.annotate(letter,xy=(x,y),xycoords="axes fraction",fontsize=11,fontweight="bold",ha="right")
 M="\u2212"
 def pct(v,d=3): return f"{v:+.{d}g}%".replace("-",M)
-NBPLOTS=os.path.join(os.getcwd(),"plots"); os.makedirs(NBPLOTS,exist_ok=True)          # notebooks/plots/, for the figures kept with the notebook
+NBPLOTS=f"{GSROOT}/notebooks/plots"; os.makedirs(NBPLOTS,exist_ok=True)          # notebooks/plots/, for the figures kept with the notebook
 def save(fig,name,nb=False):
     for d in ([f"{G}/plots"]+([NBPLOTS] if nb else [])):
         fig.savefig(f"{d}/{name}.png",dpi=200,bbox_inches="tight"); fig.savefig(f"{d}/{name}.pdf",bbox_inches="tight")

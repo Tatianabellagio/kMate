@@ -85,13 +85,15 @@ kMate processes **one pooled sample at a time, per chromosome**.
 
 ```bash
 kmate run \
-    --kmer-pa-prefix data/kmer_pa_231_arch3_filt2inv/kmer_pa \
-    --var-pa     panel/arch3/chr1/var_pa_231_arch3_chr1.var_pa.npz \
-    --var-called panel/arch3/chr1/var_pa_231_arch3_chr1.var_called.npz \
-    --var-meta   panel/arch3/chr1/var_pa_231_arch3_chr1.meta.npz \
+    --kmer-pa-prefix data/kmer_pa_231_arch3v2_filt2inv/kmer_pa \
+    --var-pa     panel/arch3v2/chr1/var_pa_231_arch3v2_chr1.var_pa.npz \
+    --var-called panel/arch3v2/chr1/var_pa_231_arch3v2_chr1.var_called.npz \
+    --var-meta   panel/arch3v2/chr1/var_pa_231_arch3v2_chr1.meta.npz \
     --reads R1.fq R2.fq --sample MYSAMPLE --out MYSAMPLE.tsv \
     --threads 8 --chroms Chr1 --kmer-weight uniform      # --unit chrom is the default
 ```
+
+(Paths are the production GrENE-net panel, arch3v2; `docs/PIPELINE_STATE.md` §0.)
 
 (`kmate run --help` lists every flag. Existing scripts that call `python src/per_sample_per_chrom.py ...` still work via thin shims that forward to the package.)
 

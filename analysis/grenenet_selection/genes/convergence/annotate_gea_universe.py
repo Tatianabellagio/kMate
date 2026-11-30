@@ -1,19 +1,15 @@
 #!/usr/bin/env python
-"""Region-annotate every record the non-SNP GEA tested, with the SAME classifier as the hits.
+"""Region-annotate every unit the non-SNP GEA tested, with the SAME classifier as the hits.
 
-The GEA hits carry a region call from genes/dissection/screen_sig_blocks.classify; the tested
-background did not (only an 80k random subsample, atac_enrich_background.csv.gz). Analysing the
-GEA's own results by region therefore needs the full tested set annotated identically. This
-runs classify() unchanged on every unique (chrom, pos, ref_len) in the non-SNP LFMM universe
-(the region call depends on the REF span only), twice:
+The GEA hits carry a region call from genes/dissection/screen_sig_blocks.classify, which is the project's one location
+rule (`lib.locate`: an SV event by its two flanking bases, read from sv_event_catalog.csv by unit; anything else by its
+REF span; CDS > UTR > intron > TE > promoter <= 1 kb > intergenic). The tested background is annotated the same way here,
+one row per tested `unit` (the integer id of nonsnp_event_units.npz, the key every reader joins on; never chrom/pos/
+ref_len, which 14% of non-SNP records share).
 
-  tier_1kb   classify's own call under the project-wide rule (PROM_BP = 1000, TE above
-             promoter). Since the 2026-10-01 standardisation the burden model uses the same
-             window and the same precedence, so there is no second window to carry; the
-             column keeps its name because downstream scripts read it.
-             (notebooks/sv_climate_maf.ipynb: promoter <= 2 kb upstream)
+  tier_1kb   classify's call. The column keeps its name because downstream scripts read it; there is no other window.
 
-Writes results/gea_universe_regions.csv.gz. env: kmate. Compute node.
+Writes results/gea_universe_regions.csv.gz (unit, chrom, pos, ref_len, alt_len, tier_1kb). env: kmate. Compute node.
 """
 import os, sys
 from multiprocessing import Pool
@@ -21,34 +17,29 @@ import numpy as np, pandas as pd
 HERE = os.path.dirname(os.path.abspath(__file__))
 GEA = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, GEA); sys.path.insert(0, os.path.join(GEA, "genes", "dissection"))
+import lib                                                       # noqa: E402  (the panel version: KMATE_PANEL)
 # 2026-09-30 re-run: MAF 0.05 + founder call rate 0.50, SV/non-SNP on truvari events.
-LFMM = f"{GEA}/r2_gea_nonsnp/phase1_replication/results/multiaxis/tile_cr50"
+LFMM = f"{GEA}/r2_gea_nonsnp/phase1_replication/results/multiaxis/tile_cr50{lib.VSUF}"
+RES = f"{HERE}/results{lib.VSUF}"
 
 
-def run(args):
-    chunk, prom = args
+def run(chunk):
     import screen_sig_blocks as S
-    S.PROM_BP = prom
     C, _ = S.classify(chunk.copy())
-    return C[["chrom", "pos", "ref_len", "tier"]].rename(columns={"tier": f"tier_{prom // 1000}kb"})
+    return C[["unit", "chrom", "pos", "ref_len", "alt_len", "tier"]].rename(columns={"tier": "tier_1kb"})
 
 
 def main(procs):
-    U = pd.read_csv(f"{LFMM}/lfmm_nonsnp_gen9_bio1.csv", usecols=["chrom", "pos", "ref_len", "alt_len"])
-    U = U.drop_duplicates(["chrom", "pos", "ref_len"]).reset_index(drop=True)
-    U["alt_len"] = U.ref_len          # classify reads only the REF span
+    U = pd.read_csv(f"{LFMM}/lfmm_nonsnp_gen9_bio1.csv", usecols=["unit", "chrom", "pos", "ref_len", "alt_len"])
+    assert U.unit.is_unique
     edges = np.linspace(0, len(U), procs * 4 + 1).astype(int)
-    chunks = [U.iloc[a:b] for a, b in zip(edges[:-1], edges[1:])]
-    out = {}
-    for prom in (1000,):
-        with Pool(procs) as p:
-            out[prom] = pd.concat(p.map(run, [(c, prom) for c in chunks]), ignore_index=True)
-        print(f"PROM_BP={prom}: {out[prom].iloc[:, -1].value_counts().to_dict()}", flush=True)
-    # Column stays `tier_1kb` on purpose: six downstream scripts read that name, and since
-    # the standardisation it IS the only rule. Renaming buys nothing and breaks all of them.
-    R = out[1000]
-    R.to_csv(f"{HERE}/results/gea_universe_regions.csv.gz", index=False)
-    print(f"wrote {len(R):,} loci")
+    with Pool(procs) as p:
+        R = pd.concat(p.map(run, [U.iloc[a:b] for a, b in zip(edges[:-1], edges[1:])]), ignore_index=True)
+    assert len(R) == len(U) and R.unit.is_unique and R.tier_1kb.ne("").all()
+    print(R.tier_1kb.value_counts().to_dict(), flush=True)
+    os.makedirs(RES, exist_ok=True)
+    R.to_csv(f"{RES}/gea_universe_regions.csv.gz", index=False)
+    print(f"wrote {len(R):,} units")
 
 
 if __name__ == "__main__":

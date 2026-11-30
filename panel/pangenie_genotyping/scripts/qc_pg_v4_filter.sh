@@ -12,7 +12,9 @@
 # =============================================================================
 # qc_pg_v4_filter.sh
 # v3qc Phase C: build pangenie_153_qc.vcf.gz
-#   1. GQ>=20 mask on pangenie_151 + loo_5772 + loo_9947
+#   1. GQ>=20 mask on pangenie_151 + 5772 + 9947. 5772 and 9947 were dropped as long-read founders
+#      (panel/graph/README.md) and are genotyped from their short reads by PanGenie against the full 135-assembly
+#      index (pangenie_loo_one.sh), not leave-one-out; data/loo_genotyped/ is only where that script writes.
 #   2. merge into pangenie_153
 #   3. fill-tags (AC, AN, AC_Het, MAC)
 #   4. V4 filter: drop records where AC>0 AND AC_Het/AC >= 0.01 (xwu match)

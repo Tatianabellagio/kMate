@@ -7,16 +7,21 @@ A  Is the promoter call right? Every variant the classifier calls promoter
    distance to the nearest TSS (lib.load_genes, a different gene loader): a promoter call
    should sit 0-1 kb upstream of a TSS, and a non-genic variant NOT called promoter should not.
 
-B  What share of each region would variants have by chance? A variant is an interval, not a
-   base: a 2 kb deletion placed at random overlaps a gene body (which the classifier ranks
-   first) far more often than a single base does, so a per-bp genome share is the wrong
-   baseline for SVs. Here each class x type gets random positions across the five
+B  What share of each region would variants have by chance? The classifier places an SV (REF or ALT
+   over 50 bp) by its two flanking bases (lib.flanks), so an SV counts as two located bases (either
+   flank in a gene body puts it there), and a short variant by its REF span; a per-bp genome share
+   is not the right baseline. Here each class x type gets random positions across the five
    chromosomes with the SIZE distribution of the tested variants of that class x type, run
    through the SAME classify(). Uniform placement includes sequence where nothing can be
    called (centromeric repeats, gaps), which mainly affects the TE comparison.
 
-Writes results/gea_region_checkA.csv and results/gea_region_baseline.csv.
+Panel version: KMATE_PANEL (lib.py); reads and writes results{lib.VSUF}/ (arch3v2 since 2026-10-22: results_arch3v2/).
+Random SV-sized intervals are located like a deletion of that span (flanks = the anchor base at pos and the base after the span, as for a deletion record),
+since lib.locate places anything over 50 bp by its two flanks.
+
+Writes results{VSUF}/gea_region_checkA.csv and results{VSUF}/gea_region_baseline.csv.
 env: kmate. Compute node.
+Usage: KMATE_PANEL=arch3v2 python genes/convergence/gea_region_baseline.py
 """
 import os, sys
 import numpy as np, pandas as pd, pysam
@@ -26,9 +31,10 @@ GEA = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, HERE); sys.path.insert(0, os.path.join(GEA, "genes", "dissection")); sys.path.insert(0, GEA)
 import screen_sig_blocks as S                                    # noqa: E402
 import tfbs_turnover as TF                                       # noqa: E402
+import lib                                                       # noqa: E402
 
-OUT = f"{HERE}/results"
-K4 = ["chrom", "pos", "ref_len", "alt_len"]
+OUT = f"{HERE}/results{lib.VSUF}"                                 # the panel version's (KMATE_PANEL)
+lib.check_version_dir(OUT, "results")
 GROUP = {"1_CDS": "gene body", "2_UTR": "gene body", "4_exon_noncoding": "gene body",
          "5_intron": "gene body", "3_promoter": "promoter", "6_TE": "TE",
          "7_proximal_intergenic": "intergenic", "8_gene_desert": "intergenic"}
@@ -38,7 +44,7 @@ N_RANDOM = 20000
 
 def main():
     U = pd.read_csv(f"{OUT}/gea_hit_landscape.csv.gz")
-    U = U.sort_values(["hit", "min_p"], ascending=[False, True]).drop_duplicates(K4)
+    assert U.unit.is_unique                     # one row per GEA unit; no coordinate collapse (it merged distinct alleles)
     U["g"] = U.tier_1kb.map(GROUP)
 
     # A -- promoter calls against an independent TSS distance
@@ -63,7 +69,9 @@ def main():
             ref = rng.choice(d.ref_len.values, N_RANDOM, replace=True)
             ch = rng.choice(chroms, N_RANDOM, p=w)
             pos = np.array([rng.integers(1, L[c] - r - 1) for c, r in zip(ch, ref)])
-            C, _ = S.classify(pd.DataFrame(dict(chrom=ch, pos=pos, ref_len=ref, alt_len=ref)))
+            R = pd.DataFrame(dict(chrom=ch, pos=pos, ref_len=ref, alt_len=ref))
+            R["flank_left"], R["flank_right"] = pos.astype(float), (pos + ref).astype(float)   # as a deletion record anchored at pos; used only where lib places by flanks
+            C, _ = S.classify(R)
             rs = C.tier.map(GROUP).value_counts(normalize=True)
             ts = d.g.value_counts(normalize=True)
             for r in REGIONS:

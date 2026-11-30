@@ -11,7 +11,7 @@ protein_grade (as coding_evidence.py): 3 gene loss / PTC with NMD / >= 50% of pr
 a coding SV, or an in-frame change >= 10 aa; 1 an in-frame / C-terminal change inside a domain; 0 else.  Flags, not filters: repeat_copy,
 effect_ambiguous (isoforms disagree), uniprot_len_mismatch.
 
-Writes results/candidate_list_v2_events_cr50/v2_layer_coding.csv (one row per pooled unit; coding fields empty where the unit touches no CDS) and
+Writes results{lib.VSUF}/candidate_list_v2_events_cr50/v2_layer_coding.csv (KMATE_PANEL) (one row per pooled unit; coding fields empty where the unit touches no CDS) and
 its own Pfam cache (v2/ results copy of the old cache, extended) -- the old coding_pfam_cache.json is read, never written.
 env: kmate. Compute node; outbound HTTPS for UniProt / InterPro on genes not yet cached.
 """
@@ -24,9 +24,13 @@ sys.path.insert(0, HERE); sys.path.insert(0, CONV); sys.path.insert(0, os.path.a
 import units as UN                                              # noqa: E402
 import build_repeat_variants as BRV                             # noqa: E402  (repeat_call; .SC.load_ref; .DS = build_sv_hit_dossier)
 import coding_evidence as CE                                    # noqa: E402
-V2 = os.path.join(CONV, "results", "candidate_list_v2_events_cr50")
-OLD_CACHE = os.path.join(CONV, "results", "coding_pfam_cache.json")
+lib = UN.lib
+V2 = os.environ.get("V2_DIR", os.path.join(CONV, f"results{lib.VSUF}", "candidate_list_v2_events_cr50"))   # the panel version's (KMATE_PANEL); V2_DIR: another pool
+# Pfam / UniProt lookups by gene (panel-independent): seeded from the arch3 v2 list's cache, so a protein grade differs
+# between panel versions only through the variants, never through what UniProt / InterPro returned on another day
+OLD_CACHE = os.path.join(CONV, "results", "candidate_list_v2_events_cr50", "coding_pfam_cache.json")
 CE.CACHE = os.path.join(V2, "coding_pfam_cache.json")           # never touch the old cache file
+os.makedirs(V2, exist_ok=True)
 if not os.path.exists(CE.CACHE) and os.path.exists(OLD_CACHE):
     shutil.copy(OLD_CACHE, CE.CACHE)
 DS = BRV.DS

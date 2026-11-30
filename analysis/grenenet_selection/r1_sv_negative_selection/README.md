@@ -7,7 +7,9 @@ Everything here is per-variant and temporal: no haploblock unit, no GWAS. The
 estimand is a selection coefficient `s` from the allele-frequency trajectory
 across generations, with replicate plots within a site as the replication.
 
-Outputs → `results/` (`sv_adaptive/`, `site_temporal/`); figures → `results/*/plots/`.
+Outputs → `results/` (`sv_adaptive/`, `site_temporal/`); figures → `results/*/plots/`. The production panel is arch3v2
+(since 2026-10-22): panel-aware scripts write `results/sv_adaptive_arch3v2/` (`lib.SV_ADAPTIVE`); the unsuffixed
+`results/sv_adaptive/` is the previous panel (arch3).
 
 **Read the result in:** `../notebooks/temporal_s_consolidated.ipynb` — the
 consolidated notebook (2026-07-15) that replaced seven separately-named ones.
@@ -62,6 +64,9 @@ the result; they are the reason it survives.
 | `_extract_vcf_callqual.sh` | pulls the `F_MISSING` / `CONFLICT` / `MA` fields the above needs |
 
 ## C2. Founder-level confound analysis — is the climate gradient real?
+
+> **arch3-era result, not yet rerun on arch3v2.** Everything in this section was computed on the previous panel (arch3).
+> Its numbers are history until the analysis is rerun on the arch3v2 panel.
 
 Added 2026-08-26. In global mode per-variant AF is a deterministic projection of the
 founder mixture `h` through fixed carrier sets, so the per-variant climate slope carries
@@ -210,6 +215,10 @@ The one block-unit arm in r1: are temporally-selected blocks SV-enriched?
 
 ## G. What is in the insertions? (site context + cargo)
 
+> **arch3-era result, not yet rerun on arch3v2.** The insertion counts, lift-back rates and cargo shares below (e.g. the
+> 172,220 insertions and the 52.9% TE-derived cargo) are from the previous panel (arch3). Do not quote them as arch3v2
+> numbers.
+
 Added 2026-08-26, downstream of C2: if cold-origin founders carry more inserted sequence
 and decline as gardens warm, what *is* that sequence? **Read the result in
 `../notebooks/sv_insertion_content.ipynb`.** All 172,220 SV insertions, **no MAC floor**
@@ -226,7 +235,7 @@ reference coordinates of its own:
 | `_liftback_to_assemblies.py` | locates each insertion in a **carrier's assembly**, where it is an exact substring | `liftback_assignment.csv` |
 | `_liftback_recover_short.py` | recovers the short insertions the first pass length-biased away | — |
 | `_annotate_liftback.py` | **what it carries** — intersects the lifted interval with the Helixer / Liftoff / TRASH / repeat-compartment tracks precomputed on that assembly | `liftback_annotation.csv` |
-| `_insertion_vs_tair10.py` | **where else the sequence occurs** — dc-megablast vs TAIR10: duplication-vs-novel + **TE family** from the `Alias` attribute | `insertion_tair10_class.csv`, `blast/Chr{N}.tsv` |
+| `_insertion_vs_tair10.py` | dc-megablast of each insertion vs TAIR10; its hits give the library-free Col-0 copy count (`copies50`, `_insertion_gene_cargo.py`) used as ground truth by the TE-library benchmark. Its own class table (`insertion_tair10_class.csv`) is no longer used: what an SV carries comes from `TE_CLASSIFICATION_PIPELINE.md` + `_sv_gcargo_classes.py` | `blast/Chr{N}.tsv` |
 | `_build_insertion_content_nb.py` | builds the notebook + its four figures | `sv_insertion_content.ipynb` |
 
 **Result.** Insertions are **5.2x depleted in CDS** (log2 obs/exp -2.37) with a clean
@@ -287,12 +296,56 @@ Three things the per-family and per-class breakdowns add (notebook sections 4-5)
 > ⚠ **Still open.** Tandem repeats beyond TRASH (via ULTRA;
 > TRF mis-annotates >30% on AT-rich genomes); the per-variant climate-slope beta split
 > (exists only for MAC>=12 and is indexed by AF-store column order, so joining it needs an
-> ordinal two-pointer walk, **not** a `chrom:pos` join — 2.14% of arch3 positions are
-> multiallelic and a position join silently matches the wrong allele); and the long tail
+> ordinal two-pointer walk, **not** a `chrom:pos` join — 8.14% of arch3 panel positions (8.19% on arch3v2) carry more
+> than one record and a position join silently matches the wrong allele); and the long tail
 > above ~20 kb (p99 = 19.8 kb, max 291 kb), more plausibly segmental duplication or
 > mis-assembly than insertion.
 
 ---
+
+## H. Fig. 2A / 2B and the coding-gene supplements (audited 2026-10-19)
+
+The paper panels are drawn by `../burden/figures.ipynb` (Fig. 2A, 2B, `burden_coding_gene_expression/`) and by
+`../notebooks/panel_description/sv_main_fig1.ipynb` (`sfs_per_region/`); every table they read is made here, in this order,
+by `bash _submit_fig2_tables.sh` (one job, each step must succeed). Inputs are the master tables of the SV event layer
+(`sv_event_catalog.csv`: events, flanks, `context`, `passes`; `sv_event_classes.csv`: `te` = at least half of the SV's
+sequence masked as TE; `sv_event_gcargo.csv`: `cls5`; `sv_event_carriers.npz`: who carries each passing event's minor
+allele; `tair10_te_derived_genes.csv`), the arch3 panel (SNPs), the 1001T expression matrix (`lib.expression`, made by
+`_export_1001t_cpm.R`) and the burden kinship (`../burden/results/kinship.csv`). Nothing here re-derives location,
+content or carriers.
+
+| step | script (env) | computes | writes `results/sv_adaptive/` | read by |
+|---|---|---|---|---|
+| 1 | `_sv_cds_genes.py` (basic) | passing CDS events -> every gene whose CDS (any isoform, `lib.gene_models`) holds a flank; per-gene counts; plant GO-slim enrichment (length / depth matched, 20,000 draws) | `cds_sv_event_genes.csv`, `cds_sv_genes.csv`, `cds_sv_goslim.csv` | steps 2-6, Fig. 2B, piN/piS supplement |
+| 2 | `_cds_sv_carrier_expression.py` (basic) | per gene, mean log2(CPM + 1) over the 107 founders with expression, without the founders carrying the minor allele of any of its coding SVs (Fig. 2B histogram); per gene x event pair, founders with vs without the segment | `cds_sv_gene_expression_noncarriers.csv`, `cds_sv_carrier_expression_pairs.csv`, `cds_sv_pair_membership.npz` | Fig. 2B |
+| 3 | `_cds_sv_expression_lmm.py` (basic) | per pair, kinship-adjusted with-minus-without difference (REML, GLS) | `cds_sv_expression_lmm.csv` | Fig. 2B inset, `expression_pairs` |
+| 4 | `_cds_gene_evolution.py` (kmate) | per gene (`.1` models, TE-derived genes included and flagged), piN, piS (Nei-Gojobori sites, `_coding_sites.py`), SNPs called in >= 90% of founders | `cds_gene_evolution.csv` | piN/piS supplement A |
+| 5 | `_cds_gene_evolution_checks.py` (kmate) | piN/piS for four founder sets (all, without minor-allele carriers, 78 long-read, both); hit genes against genes matched on CDS length and expression (10 x 10 rank bins, 2,000 draws) | `cds_gene_evolution_checks.csv`, `_pergene.csv` | piN/piS supplement B |
+| 6 | `_cds_genes_matched.py` (basic) | length-matched nulls of gene families, GO depth, evolution (20 CDS-length bins, 20,000 draws) | `cds_matched_*.csv` | `sv_cds_genes.ipynb` (F-box / receptor-kinase ratios in the text) |
+| 7 | `_build_sv_cds_genes_nb.py` (basic) | the working notebook of steps 1-6 | `notebooks/sv_cds_genes.ipynb` | - |
+| 8 | `_sv_classic_sfs.py` (kmate; `SV_CALL_MIN=0.5 / 0.7` for the checks) | per SNP record called in >= 90%: carriers and called (synonymous / nonsynonymous from `_coding_sites.py`, `.1` models, TE-derived genes excluded, bases in two genes' CDS left out); per SNP / indel context (`lib.location_index`); SV events by catalogue context | `classic_sfs.npz` (+ `_cr50`, `_cr70`) | Fig. 2A, `sfs_per_region` |
+| 9 | `_build_main_fig1_nb.py` (basic; panel-aware, 2026-10-22) | `sfs_per_region` (paper, first section) and the working spectra analysis | `notebooks/panel_description/sv_main_fig1{_arch3v2}.ipynb`; working plots `notebooks/plots{_arch3v2}/`; the paper figure only from arch3v2 (else `notebooks/plots/paper_figures/`) | - |
+
+Shared code: `_coding_sites.py` (the one coding-site annotation), `_cds_genes_common.py` (gene table of steps 6-7),
+`_main_fig_common.py` (notebook setup and build helper; its `code_setup` writes `lib.SV_ADAPTIVE` and
+`lib.SV_ADAPTIVE_SHARED` into the notebook, so Figure 1 follows `KMATE_PANEL`; `context_genome_share.csv` is
+panel-independent and read from `results/sv_adaptive/`). Also panel-aware (2026-10-22): `_sv_event_polarity.py` (kmate)
+-> `results/sv_adaptive{_arch3v2}/sv_event_polarity.csv`, the per-event presence / minor-allele table (presence carriers
+from the panel's genotype matrices, their mean origin bio1 from `lib.founder_climate()`); Figure 1 does not read it.
+Filters, the same for SNPs and SVs in every spectrum: called in
+>= 90% of the 231 founders, minor-allele count >= 2 (applied by the consumers; `classic_sfs.npz` keeps singletons).
+Minor allele: the allele carried by <= 50% of the called founders, ties to the non-Col-0 allele (`sv_event_carriers.npz`).
+
+## I. Truvari event-collapse sensitivity (paper figure `truvari_event_collapse_sensitivity/`, audited 2026-10-21)
+
+`KMATE_PANEL=arch3v2 bash _submit_truvari_sweep.sh` (panel-aware; outputs in `results/sv_adaptive{_arch3v2}/`, logs in
+`logs{_arch3v2}/`), in this order: (1) `truvari_sweep.py --chrom ChrN` (kmate, array) re-runs `_build_event_map.py`'s
+collapse over a pctseq x pctsize grid, refdist and keep, asserting that the default reproduces `arch3_event_map.npz`
+-> `truvari_sweep_ChrN.csv`; (2) `truvari_pos_range.py` -> `truvari_bubble_pos_range.csv` (working analysis) and
+`sv_sfs_alleles_vs_events.py` -> `sv_sfs_alleles_vs_events.csv` (carriers per SV allele and per event; checked against
+`sv_event_catalog.csv`); (3) `_build_truvari_sweep_nb.py` (basic) -> `../notebooks/panel_description/
+truvari_event_collapse_sensitivity{_arch3v2}.ipynb` and the figure. The bench07 (0.7 / 0.7, keep = common) and strict
+(15-mer Jaccard) event maps are no longer compared there (arch3 files kept in `results/sv_adaptive/`, not made for arch3v2).
 
 ## Filed here but arguably belonging elsewhere
 

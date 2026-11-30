@@ -5,7 +5,8 @@ RANKING PRINCIPLE (user, 2026-10-02): what matters most is whether an SV (or ind
 in a promoter, or beside one. So genes are ranked first by their best functional handle, then by the GEA line, then by theme.
 
 Functional handle per unit (SV events and small indels; MNPs dropped -- they are substitutions, not length changes). Strongest first:
-  F1_CDS_disruptive  in a CDS and (a small indel with size % 3 != 0, i.e. a frameshift) OR an SV event
+  F1_CDS_disruptive  in a CDS and (a small indel with size % 3 != 0, i.e. a frameshift) OR an SV event; "in a CDS" by location
+                     or by content (the coding layer finds a protein change, e.g. a deletion of the whole gene; cds_by_content)
   F2_CDS_inframe     in a CDS, small indel, size % 3 == 0
   F3_UTR             5'/3' UTR or non-coding exon
   F4_promoter        <= 1 kb upstream of the TSS (strand-aware; PROMOTER TAKES PRECEDENCE OVER TE for this list)
@@ -20,7 +21,7 @@ unannotated gene cannot be flagged -- so `n_annot_terms` is carried and the flag
 
 Gene-level GEA evidence is recomputed over the units that have a handle on the gene (target_gene): E1 recurrence over >= 2 of 7 climate
 clusters, E2 a clean axis (lambda < 2.0), L_gea = E1 & E2 (one gated line). Raw uncalibrated LFMM p.
-Inputs : results/candidate_list_v2_events_cr50/{v2_variants_classified.csv, gea_pool.csv}
+Inputs : results{lib.VSUF}/candidate_list_v2_events_cr50/ (KMATE_PANEL){v2_variants_classified.csv, gea_pool.csv}
 Outputs: v2_functional_units.csv (one row per unit with a handle), v2_candidate_ranking.csv (one row per gene, ranked)
 env: kmate. Compute node (annotator needs outbound HTTPS).
 """
@@ -34,7 +35,7 @@ import lib                                                      # noqa: E402
 import build_convergence as bc                                  # noqa: E402
 import build_functional_variants as fv                          # noqa: E402  (downstream_flank, FLANK_BP)
 
-V2 = os.path.join(CONV, "results", "candidate_list_v2_events_cr50")
+V2 = os.environ.get("V2_DIR", os.path.join(CONV, f"results{lib.VSUF}", "candidate_list_v2_events_cr50"))   # V2_DIR: run on another pool (e.g. hidden variants)
 PROXIMAL_BP = 5000
 TIERS = ["F1_CDS_disruptive", "F2_CDS_inframe", "F3_UTR", "F4_promoter", "F5_downstream", "F6_intron", "F7_proximal"]
 
@@ -62,7 +63,21 @@ def functional_units(V: pd.DataFrame) -> pd.DataFrame:
     V["downstream_gene"] = ""; V["downstream_dist"] = np.nan
     flk = fv.downstream_flank(V[nong])
     V.loc[flk.index, "downstream_gene"] = flk.downstream_gene; V.loc[flk.index, "downstream_dist"] = flk.downstream_dist
-    is_cds = V.tier.eq("1_CDS")
+    # content (user, 2026-10-19): the location is the project rule (an SV by its flanks), so a deletion of a whole gene sits outside
+    # it; a unit whose transcript-level effect changes a protein (v2_layer_coding.csv, built from the pool alone; step 4's test:
+    # a CDS site feature, not synonymous) also has a CDS handle on THAT gene, as the burden models split location from content.
+    # TE-derived "genes" are not genes (lib.TE_DERIVED_GENES).
+    CO = pd.read_csv(f"{V2}/v2_layer_coding.csv"); CO = CO.loc[:, ~CO.columns.duplicated()]
+    te = set(pd.read_csv(lib.TE_DERIVED_GENES).query("te_gene").gene)
+    CO = CO[CO.site_feature.fillna("").str.startswith("CDS") & CO.consequence.notna() & CO.consequence.ne("synonymous")
+            & ~CO.site_effect_gene.isin(te)]
+    content = V.unit.map(CO.set_index("unit").site_effect_gene)
+    by_content = content.notna() & V.tier.ne("1_CDS")
+    print(f"{int(by_content.sum())} units outside a CDS by location but changing a protein by content: "
+          f"{dict(zip(V.unit[by_content], content[by_content]))}")
+    V.loc[by_content, "gene"] = content[by_content]
+    is_cds = V.tier.eq("1_CDS") | by_content
+    V["cds_by_content"] = by_content
     V["frameshift"] = is_cds & V.vclass.eq("smallindel") & V["size"].mod(3).ne(0)
     V["cds_sv"] = is_cds & V.vclass.eq("sv")
     f = pd.Series("", index=V.index, dtype=object)

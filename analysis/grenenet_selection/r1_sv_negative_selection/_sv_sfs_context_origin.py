@@ -6,8 +6,8 @@ towards rare variants relative to a neutral-ish class IN THE SAME CONTEXT. Here 
 whether insertions show a larger rare-variant excess over SNPs in coding sequence than elsewhere.
 
 Built on the full 231-founder panel:
-  * context: same rules as `_sv_purging_annotate.py`, first match wins
-             CDS > UTR > intron > TE > promoter (<= 2 kb upstream, strand-aware) > intergenic
+  * context: the project's location rule (`lib.locate`, as sv_event_catalog.csv), first match wins
+             CDS > UTR > intron > TE > promoter (<= 1 kb upstream, strand-aware) > intergenic; an SV by its two flanks
   * classes: SNP and short indel (1-50 bp) -- random 5% of records as references; every insertion
              and deletion record (> 50 bp), as ALLELES and as BUBBLES (alleles of one graph bubble
              merged, carriers = union; `_build_bubble_map.py`).
@@ -20,6 +20,12 @@ Origin version: also keeps each variant's carriers among cold- and warm-tertile 
 (`sv_origin_partition_founders.csv`), so spectra can be split cold-specific (>= 2 cold, 0 warm) /
 warm-specific / shared -- the same labels as `_sv_purging_classify.py`. Bubbles: union carriers.
 SV_UNIT=event: the `*_bubble` classes are built on Truvari-collapsed EVENTS instead (`_build_event_map.py`).
+COUNT=minor (with SV_UNIT=event): every variant is described by its MINOR allele among its called founders -- carriers,
+cold / warm carriers and frequency are the minor allele's (the called non-carriers where the non-Col-0 allele is the
+common one; ties as sv_event_polarity.csv), and only segregating variants are kept (1 <= c <= k - 1). Outputs tagged
+`_minor`. (Until 2026-10-19 the default COUNT used this script's own copy of the rule, promoter <= 2 kb and SVs at
+pos - 1 / pos + ref_len; only the `_minor` output is read, by _build_sv_main_figures_nb.py and
+_build_sv_purging_fixed_allele_nb.py.)
 Env: kmate. Writes results/sv_adaptive/sv_sfs_context_origin{,_event}.npz.
 """
 import os, sys
@@ -27,10 +33,8 @@ import numpy as np, pandas as pd
 import scipy.sparse as sp
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import lib
-import importlib.util
-_s = importlib.util.spec_from_file_location("ann", os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                                                "_sv_purging_annotate.py"))
-ann = importlib.util.module_from_spec(_s); _s.loader.exec_module(ann)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import _sv_sfs_context as sc                      # the project's location rule (`lib.locate`)
 
 OUT = f"{lib.GEA}/r1_sv_negative_selection/results/sv_adaptive"
 SV_BP, KEEP, SEED = 50, 0.05, 0
@@ -42,33 +46,22 @@ EVMAP = os.environ.get("EVENT_MAP", "truvari")    # truvari | strict
 MAPF = (f"arch3_event_map{'_strict' if EVMAP == 'strict' else ''}.npz" if UNIT == "event" else "arch3_bubble_map.npz")
 TAG = (("_eventstrict" if EVMAP == "strict" else "_event") if UNIT == "event" else "") + CRTAG
 CLASSES = ["snp", "indel", "ins_allele", "ins_bubble", "del_allele", "del_bubble"]
+COUNT = os.environ.get("COUNT", "nonref")           # "minor": each variant by its minor allele (docstring)
+assert COUNT in ("nonref", "minor")
+if COUNT == "minor":
+    assert UNIT == "event", "COUNT=minor needs SV_UNIT=event"
+    TAG += "_minor"
 
 
-def layers():
-    g = pd.read_csv(lib.TAIR10_GENES_TE, sep="\t", header=None, comment="#",
-                    names=["chrom", "src", "feat", "start", "end", "score", "strand", "frame", "attr"])
-    g = g[g.chrom.isin(lib.CHROMS)]
-    genes = g[g.feat == "gene"]
-    prom = genes.copy()
-    prom["start"] = np.where(genes.strand == "+", genes.start - 2000, genes.end + 1)
-    prom["end"] = np.where(genes.strand == "+", genes.start - 1, genes.end + 2000)
-    return {"CDS": ann.merged(g[g.feat == "CDS"]),
-            "UTR": ann.merged(g[g.feat.isin(["five_prime_UTR", "three_prime_UTR"])]),
-            "exon": ann.merged(g[g.feat == "exon"]), "gene": ann.merged(genes),
-            "TE": ann.merged(g[g.feat == "transposable_element"]), "promoter": ann.merged(prom)}
-
-
-def context(IV, ch, lo, hi):
-    H = {k: ann.hit(v, ch, lo, hi) for k, v in IV.items()}
-    cat = np.full(lo.size, 5, np.int8)
-    cat[H["promoter"]] = 4; cat[H["TE"]] = 3
-    cat[H["gene"] & ~H["exon"]] = 2; cat[H["UTR"]] = 1; cat[H["CDS"]] = 0
-    return cat
+def minor(c, k, nc, nw, kc, kw, is_del=False):
+    """the minor allele's carriers, cold / warm carriers and frequency; flipped where the non-Col-0 allele is common"""
+    f = c / np.maximum(k, 1); fl = (f > 0.5) | (is_del & (f == 0.5))
+    return (np.where(fl, k - c, c), np.where(fl, kc - nc, nc), np.where(fl, kw - nw, nw))
 
 
 def main():
     rng = np.random.default_rng(SEED)
-    IV = layers()
+    IV = sc.layers()
     BM = np.load(f"{OUT}/{MAPF}")
     FO = pd.read_csv(f"{OUT}/sv_origin_partition_founders.csv", dtype={"founder": str})
     GC = (FO.group == "cold").to_numpy(); GW = (FO.group == "warm").to_numpy()
@@ -84,7 +77,7 @@ def main():
         vp = sp.load_npz(f"{base}.var_pa.npz").tocsc(); vc = sp.load_npz(f"{base}.var_called.npz").tocsc()
         N = vp.shape[0]
         chv = np.full(pos.size, C, dtype=object)
-        ctx = context(IV, chv, pos, pos + np.maximum(rl - 1, 0))
+        ctx = sc.locate(IV, chv, pos, rl, al, meta["ref"], meta["alt"])
         sub = rng.random(pos.size) < KEEP
         # SNPs and indels: record-level
         for cname, m in (("snp", (rl == 1) & (al == 1) & sub),
@@ -94,6 +87,9 @@ def main():
             ok = (k >= CALL_MIN * N) & (c > 0)
             Pb = (vp[:, cols] > 0)
             nc = np.asarray(Pb[GC].sum(0)).ravel(); nw = np.asarray(Pb[GW].sum(0)).ravel()
+            if COUNT == "minor":
+                Qb = (vc[:, cols] > 0); ok &= c < k
+                c, nc, nw = minor(c, k, nc, nw, np.asarray(Qb[GC].sum(0)).ravel(), np.asarray(Qb[GW].sum(0)).ravel())
             put(cname, c[ok] / k[ok], c[ok], nc[ok], nw[ok], ctx[cols][ok])
         # SVs: alleles and bubbles, paired filter
         rec2b = pd.Series(BM[f"{C}_bubble"], index=BM[f"{C}_rec"])
@@ -114,6 +110,11 @@ def main():
             Pc = P[:, GC]; Pw = P[:, GW]
             bc = np.asarray(((M @ Pc) > 0).sum(1)).ravel(); bw = np.asarray(((M @ Pw) > 0).sum(1)).ravel()
             ac = np.asarray(Pc.sum(1)).ravel(); aw = np.asarray(Pw.sum(1)).ravel()
+            if COUNT == "minor":
+                Cg, Cw = Cc[:, GC], Cc[:, GW]; okb &= cb < mb; oka &= ca < ka
+                cb, bc, bw = minor(cb, mb, bc, bw, np.asarray(((M @ Cg) > 0).sum(1)).ravel(),
+                                   np.asarray(((M @ Cw) > 0).sum(1)).ravel(), sv == "del")
+                ca, ac, aw = minor(ca, ka, ac, aw, np.asarray(Cg.sum(1)).ravel(), np.asarray(Cw.sum(1)).ravel(), sv == "del")
             put(f"{sv}_bubble", cb[okb] / mb[okb], cb[okb], bc[okb], bw[okb], bctx[okb])
             put(f"{sv}_allele", ca[oka] / ka[oka], ca[oka], ac[oka], aw[oka], ctx[cols][oka])
         print(f"[{C}] done", flush=True)

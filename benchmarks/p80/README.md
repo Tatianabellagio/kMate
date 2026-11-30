@@ -12,6 +12,6 @@ old README are in `../archive/scripts_before_simulations_2026-10-17/p80/`.
 | `fastas_78n/<founder>.chr.fa`, `.chain` | each of the 78 founders' Chr1 from `data/pangenome_p80_chr1.vcf.gz`, `bcftools consensus -H 1 -M N`, with its TAIR10 → founder chain | `05n_build_fastas_p78n.sh` |
 | `data/var_pa_p78.ld_blocks_r2_0.10_Chr1.tsv` | r² ≥ 0.1 LD blocks of `var_pa_p78` (`--unit ld`) | `../simulations/build_ld_blocks.py` |
 
-Not used by the paper but read by the exploratory benchmarks (`../founder_h_uncertainty/`, `../unit_localonly_p231/`,
+Not used by the paper but read by the exploratory benchmarks (`../archive/founder_h_2026-10-21/founder_h_uncertainty/`, `../unit_localonly_p231/`,
 `../vs_vg_giraffe/`, `../vs_hapfire/ecotype_resolution/`): `data/kmer_pa_p80/` (`03_build_kmer_pa_p80.sh`),
 `data/kmer_pa_p80_filt2/` (`03b_build_kmer_pa_filt2_p80.sh`), `data/kmer_pa_p80_ours_filt2inv/`, `data/var_pa_p80.ld_blocks_r2_0.10_Chr1.tsv`.

@@ -9,6 +9,12 @@ and complements `RESULTS_LOG.md` (chronological numbers) and `archive/README.md`
 
 ## 0. Production pipeline (as of 2026-05-27)
 
+> **Panel superseded (note added 2026-10-23).** The panel matrices below are arch3's, production as of 2026-05-27.
+> Since 2026-10-22 the production panel is **arch3v2** (`data/kmer_pa_231_arch3v2_filt2inv/` built from
+> `panel/arch3v2/chr{N}/merged_231_chr{N}_kpa.vcf.gz`; `panel/arch3v2/chr{N}/var_pa_231_arch3v2_chr{N}.*`; no
+> arch3v2 atomized var_pa). The arch3 K_pa was built from `merged_231_chr{N}_final.vcf.gz` before its 2026-06-02
+> monomorphic filter. The EM recipe below is unchanged. Current state: `docs/PIPELINE_STATE.md` §0.
+
 kMate (legacy name `cactus_em`): per-sample Poisson k-mer EM on the 231-founder simplex
 → h → project through var_pa → per-record AF.
 

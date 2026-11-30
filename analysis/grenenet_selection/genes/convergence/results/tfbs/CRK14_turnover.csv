@@ -1,1 +1,3 @@
 symbol,gene,motif,family,strand,gstart,span_variant,in_alt_allele,ref_len_bp,alt_len_bp,ref_score,alt_score,effect,best_q
+CRK14,AT4G23220,AT5G17430,AP2,+,12157435,True,True,,20,,19.1,GAINED,0.0004
+CRK14,AT4G23220,AT5G42520,BBR-BPC,-,12157435,True,True,,21,,13.2,GAINED,0.0013

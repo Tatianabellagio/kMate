@@ -4,19 +4,26 @@
 Two outputs.
 
 `atac_locus_<sym>.png` -- our version of the MOI-LAB zoom-Manhattan, with the tracks we
-can actually compute for a non-SNP candidate. Five panels on a shared genomic axis:
-  A  GEA -log10 p on the candidate's own climate axis, from the production table
+can actually compute for a non-SNP candidate. Five panels on a shared genomic axis, top to bottom:
+  A  TAIR10 gene models.
+  B  GEA -log10 p on the candidate's own climate axis, from the production table
      `results/multiaxis/tile_cr50` (MAF >= 0.05, founder call rate >= 0.50, LFMM K=16, raw p):
      one point per record for SNPs and short indels, one per Truvari EVENT for SVs (drawn
      at the event's representative allele), Bonferroni 0.05/n lines per class x axis. The
      candidate is found through its unit, not its allele key; a candidate the call-rate
-     floor removed is stated in the panel, not left as a missing ring.
-  B  cis-eQTL from run_eqtl_cis.py, with our variant's tagging SNP marked -- or a stated
-     absence where no SNP is known to carry the variant (GPX6, FUS3).
-  C  TFBS turnover from tfbs_turnover.py -- sites LOST, GAINED and unchanged.
+     floor removed is stated in the panel, not left as a missing ring. The eQTL tag SNP is
+     ringed here too.
+  C  TFBS turnover from tfbs_turnover.py (results/tfbs/<SYM>_*.csv) -- sites LOST, GAINED
+     and unchanged.
   D  ATAC peaks, one row per tissue (flower / leaf / root / shoot), from the multi-tissue
      peak union; the pale band behind every panel is the candidate variant's REF footprint.
-  E  TAIR10 gene models.
+  E  cis-eQTL from run_eqtl_cis.py (results/eqtl/cis_eqtl_all.csv), read at the unit's tag SNP
+     (v2/layer_eqtl.tag_snp, the v2 list's rule); no tag where the variant is not one GEA unit.
+     Dropped by --no-expr.
+
+Inputs: results/functional_track_candidates.csv (the variant per symbol, registered by
+candidate_dossier.py), results/candidates/<SYM>.json (its store_row, to pick the unit when the
+allele key names two), results/candidate_list_v2_events_cr50/gea_pool.csv (axis fallback).
 
 Panels carry no numeric captions by design; the quantitative ATAC and TFBS results are
 printed to the terminal when the figure is written.
@@ -47,10 +54,11 @@ sys.path.insert(0, f"{GEA_DIR}/r2_gea_nonsnp/phase1_replication")
 import lib                                                        # noqa: E402
 import atac_overlap as AO                                         # noqa: E402
 import plot_theme as TH                                           # noqa: E402
+from v2 import layer_eqtl as LE                                   # noqa: E402
 
 TH.apply()
 
-OUT = f"{HERE}/results"
+OUT = lib.CONV_RESULTS             # results{lib.VSUF} (KMATE_PANEL)
 FIG = f"{OUT}/plots/atac"          # raw render dir; organize_figures.py links it
                                    # into results/figures/atac (that tree is rebuilt
                                    # from scratch, so nothing may be written there)
@@ -61,9 +69,10 @@ FIG = f"{OUT}/plots/atac"          # raw render dir; organize_figures.py links i
 # may not appear as a key at all -- it is matched by unit (lead_units below). Replaces the
 # pre-call-rate-floor wza_in_clq09_tile (allele-level for every class), now in
 # results/multiaxis/_superseded_pre_cr50/.
-TILE = f"{lib.GEA}/r2_gea_nonsnp/phase1_replication/results/multiaxis/tile_cr50"
-UNITS_NPZ = f"{lib.GEA}/r1_sv_negative_selection/results/sv_adaptive/nonsnp_event_units.npz"
-CR_FLOOR = int(np.ceil(0.50 * 231))      # founders called, the tile_cr50 call-rate floor
+TILE = lib.GEA_TILE                                   # tile_cr50{lib.VSUF}
+UNITS_NPZ = f"{lib.SV_ADAPTIVE}/nonsnp_event_units.npz"
+N_FOUNDERS = len(np.load(f"{lib.var_pa_prefix('Chr1')}.meta.npz", allow_pickle=True)["founders"])   # 231
+CR_FLOOR = int(np.ceil(0.50 * N_FOUNDERS))      # founders called, the tile_cr50 call-rate floor
 TISSUES = AO.TISSUES
 # per-class Bonferroni, -log10(0.05 / n rows): tile_cr50 holds 1,790,024 snp / 603,630
 # smallindel / 20,134 sv rows on every one of the 22 axes. load_gea re-derives each value
@@ -72,12 +81,13 @@ TISSUES = AO.TISSUES
 # cargo/plot_insertion_dossier.py imports BONF and load_gea -- keep both signatures.
 BONF = {"snp": 7.554, "smallindel": 7.082, "sv": 5.605}
 CLS_C, TIS_C, ACC = TH.CLASS, TH.TISSUE, TH.ACCENT
+V2 = lib.V2_LIST                                # the live (cr50, Truvari-event) candidate list
 
 # candidate -> the variant to zoom on; axis is the record's own best GEA axis
 # candidate list lives in results/functional_track_candidates.csv (one table, three scripts)
 # alt_len is required, not decoration: 2.14% of arch3 positions carry several records and
 # circling on chrom+pos alone outlines the wrong allele (memory panel-multiallelic-pos-key-trap)
-_T = pd.read_csv(f"{HERE}/results/functional_track_candidates.csv").fillna({"axis": ""})
+_T = pd.read_csv(f"{OUT}/functional_track_candidates.csv").fillna({"axis": ""})
 CANDIDATES = {r.symbol: dict(gene=r.gene, chrom=r.chrom, pos=int(r.pos),
                              ref_len=int(r.ref_len), alt_len=int(r.alt_len),
                              axis=r.axis or None) for r in _T.itertuples()}
@@ -107,7 +117,7 @@ def lead_units(cfg, store_rows=()):
     non-representative member (MTERF24, G3Pp1, AT2G14910). The allele is mapped to its record
     row and the row to its unit instead. ~14% of non-SNP records share a key with another
     record, and a key can then name two units (AT1G58235: three); `store_rows` (the
-    evidence_matrix's resolved `store_row`) picks between them, and if it cannot, every
+    dossier's resolved `store_row`, results/candidates/<SYM>.json) picks between them, and if it cannot, every
     candidate unit is kept and flagged. SNPs carry no unit and return no units.
     """
     if cfg["ref_len"] == 1 and cfg["alt_len"] == 1:
@@ -128,51 +138,42 @@ def absent_reason(units):
     if not units:
         return "below the MAF or call-rate floor"
     nc = int(min(_unit_index()["ncal"][u] for u in units))
-    return (f"founder call rate {nc}/231 < 0.50 floor" if nc < CR_FLOOR
+    return (f"founder call rate {nc}/{N_FOUNDERS} < 0.50 floor" if nc < CR_FLOOR
             else "below the MAF 0.05 floor")
 
 
 def gea_axis(cfg, units=()):
+    """The registered axis, else the unit's best axis in the v2 (cr50) GEA pool; None for a SNP or a unit outside it."""
     if cfg["axis"]:
         return cfg["axis"]
-    G = pd.read_csv(f"{OUT}/gea_pool.csv")
-    # the pool is keyed by unit; the allele key only for SNPs (no unit) or an old pool
-    if len(units) and "unit" in G.columns:
-        m = G[G.unit.isin(units)].sort_values("best_nlp", ascending=False)
-    else:
-        m = G[(G.chrom == cfg["chrom"]) & (G.pos == cfg["pos"])
-              & (G.ref_len == cfg["ref_len"]) & (G.alt_len == cfg["alt_len"])]
+    G = pd.read_csv(f"{V2}/gea_pool.csv", usecols=["unit", "best_axis", "best_nlp"])
+    m = G[G.unit.isin(units)].sort_values("best_nlp", ascending=False)
     return m.best_axis.iloc[0] if len(m) else None
 
 
-def load_eqtl(cfg, sym):
-    """cis-eQTL profile for this gene, plus the tagging SNP our variant rides on.
+def load_eqtl(cfg, sym, units=None):
+    """cis-eQTL profile for this gene (cis_eqtl_all.csv, run_eqtl_cis.py), plus the tagging SNP our variant rides on.
 
-    The tag is what makes the panel readable. "Is there a cis-eQTL in this window" is
-    almost always yes and says nothing; the question is whether the eQTL sits on OUR
-    haplotype, which is read at `best_r2_snp_pos` (founder-panel r^2 from
-    build_snp_tagging.py). Where `tag_untestable` is set -- GPX6 and FUS3, whose SVs are
-    called in 27% of founders -- no SNP is known to carry the variant and the profile
-    cannot be interrogated at all. That is drawn as a stated absence, not a blank panel.
+    The tag is what makes the panel readable. "Is there a cis-eQTL in this window" is almost always yes and says
+    nothing; the question is whether the eQTL sits on OUR haplotype. The tag is the unit's, from v2/layer_eqtl.tag_snp
+    (the v2 list's rule: short-read r2, else founder-panel r2, else pool-AF match): dict(tag_pos, tag_method, tag_stat),
+    dict(untestable=True) for a unit with no tag, None when the variant is not one GEA unit (a SNP, or an ambiguous key).
+    `units` defaults to lead_units(cfg). cargo/plot_insertion_dossier.py calls this too -- keep the signature.
     """
-    f = f"{OUT}/eqtl/cis_eqtl_all.csv"
+    if units is None:
+        units, _ = lead_units(cfg)
+    tag = (LE.tag_snp(units[0]) or dict(untestable=True)) if len(units) == 1 else None
+    f = f"{lib.CONV_RESULTS_SHARED}/eqtl/cis_eqtl_all.csv"         # panel-independent, shared
     if not os.path.exists(f):
-        return pd.DataFrame(), None
+        return pd.DataFrame(), tag
     Q = pd.read_csv(f)
-    Q = Q[Q.symbol == sym]
-    tag = None
-    F = pd.read_csv(f"{OUT}/functional_variants.csv")
-    m = F[(F.chrom == cfg["chrom"]) & (F.pos == cfg["pos"])
-          & (F.ref_len == cfg["ref_len"]) & (F.alt_len == cfg["alt_len"])]
-    if len(m):
-        r = m.iloc[0]
-        if bool(r.tag_untestable) or not np.isfinite(r.best_r2_snp_pos) \
-                or r.best_r2_snp_pos < 0:
-            tag = dict(untestable=True)
-        else:
-            tag = dict(untestable=False, pos=int(r.best_r2_snp_pos),
-                       r2=float(r.best_r2_snp))
-    return Q, tag
+    return Q[Q.symbol == sym], tag
+
+
+def _dossier_config(sym):
+    """results/candidates/<SYM>.json, the dossier's resolved lead (candidate_dossier.py), or {}."""
+    f = f"{OUT}/candidates/{sym}.json"
+    return json.load(open(f)) if os.path.exists(f) else {}
 
 
 def load_gea(cfg, lo, hi, axis, units=()):
@@ -204,7 +205,7 @@ def load_gea(cfg, lo, hi, axis, units=()):
     return g
 
 
-SYMCACHE = f"{OUT}/gene_symbols_cache.json"
+SYMCACHE = f"{lib.CONV_RESULTS_SHARED}/gene_symbols_cache.json"   # panel-independent, shared
 
 
 def gene_symbols(ids):
@@ -249,10 +250,9 @@ def plot_locus(sym, pad=8000, with_eqtl=True, compact=False, suffix="", vartag=T
     assert "alt_len" in cfg, "alt_len is required -- see the multiallelic note above"
     vend = vpos + rl - 1
     lo, hi = vpos - pad, vend + pad
-    E = pd.read_csv(f"{OUT}/evidence_matrix.csv", low_memory=False)
-    e_rows = E[(E.chrom == ch) & (E.pos == vpos) & (E.ref_len == rl)
-               & (E.alt_len == cfg["alt_len"])]
-    units, ambig = lead_units(cfg, e_rows.store_row.dropna().tolist())
+    dc = _dossier_config(sym)
+    same_lead = all(dc.get(k) == cfg[k] for k in ("chrom", "pos", "ref_len", "alt_len"))
+    units, ambig = lead_units(cfg, [dc["store_row"]] if same_lead and dc.get("store_row") is not None else [])
     if ambig:
         print(f"  !! {sym}: allele key names {len(units)} units {units}; all are ringed")
     axis = gea_axis(cfg, units)
@@ -279,24 +279,14 @@ def plot_locus(sym, pad=8000, with_eqtl=True, compact=False, suffix="", vartag=T
         print(f"  GEA lead ({axis}, tile_cr50): ABSENT -- {absent_reason(units)}")
     lead_present = bool(len(lead))
     G = G[(G.pos >= lo) & (G.pos <= hi)] if len(G) else G
-    Q, tag = load_eqtl(cfg, sym)
-    TAGS = pd.read_csv(f"{OUT}/eqtl_tag_snps.csv") if \
-        os.path.exists(f"{OUT}/eqtl_tag_snps.csv") else pd.DataFrame()
-    trow = TAGS[TAGS.symbol == sym] if len(TAGS) else TAGS
-    tag_pos = int(trow.tag_pos.iloc[0]) if len(trow) and np.isfinite(trow.tag_pos.iloc[0]) \
-        else None
+    Q, tg = load_eqtl(cfg, sym, units)
+    tg = tg if tg and not tg.get("untestable") else None
     # the tag SNP exists to say WHERE the expression track is read; with panel E dropped it
     # marks a position the figure no longer explains, so it goes with the panel
-    if not with_eqtl:
-        tag_pos = None
-    tag_meth = trow.method.iloc[0] if len(trow) else ""
-    tag_stat = float(trow.tag_stat.iloc[0]) if len(trow) else np.nan
-    # hand-run files are keyed by symbol; the whole-pool run (tfbs_pool.py) by variant
-    pool_tag = f"{cfg['gene']}_{vpos}_{rl}_{cfg['alt_len']}"
+    tag_pos = tg["tag_pos"] if tg and with_eqtl else None
+    tag_meth, tag_stat = (tg["tag_method"], tg["tag_stat"]) if tg else ("", np.nan)
+    # tfbs_turnover.run_one output for this symbol (the dossier's shared step writes it)
     base = f"{OUT}/tfbs/{sym}"
-    if not os.path.exists(f"{base}_hits.csv") and os.path.exists(
-            f"{OUT}/tfbs/pool/{pool_tag}_hits.csv"):
-        base = f"{OUT}/tfbs/pool/{pool_tag}"
     tf = f"{base}_turnover.csv"
     T = pd.read_csv(tf) if os.path.exists(tf) and os.path.getsize(tf) > 1 else pd.DataFrame()
     if len(T):
@@ -308,12 +298,9 @@ def plot_locus(sym, pad=8000, with_eqtl=True, compact=False, suffix="", vartag=T
     H = pd.read_csv(hf) if os.path.exists(hf) else pd.DataFrame()
     if len(H):
         H = H[(H.kept) & (H.seq == "ref")]
-    SUM = pd.concat([pd.read_csv(f) for f in (f"{OUT}/tfbs/turnover_summary.csv",
-                     f"{OUT}/tfbs/mech_shortlist_turnover_summary.csv") if os.path.exists(f)],
-                    ignore_index=True).drop_duplicates("symbol", keep="last")
+    f = f"{OUT}/tfbs/turnover_summary.csv"                 # only says whether the scan was run
+    SUM = pd.read_csv(f) if os.path.exists(f) else pd.DataFrame(columns=["symbol"])
     SUM = SUM[SUM.symbol == sym]
-    if not len(SUM) and base.endswith(pool_tag):
-        SUM = pd.DataFrame([dict(symbol=sym)])             # pool run exists: "run", not "missing"
 
     # genes on top as the reference track, eQTL last
     ratios = [1.1, 3.2, 1.4, 1.3] + ([2.2] if with_eqtl else [])
@@ -380,10 +367,10 @@ def plot_locus(sym, pad=8000, with_eqtl=True, compact=False, suffix="", vartag=T
             # tag (GPX6's is 8 bp away at r²=0.48, the real tag is 1.4 kb away at r²=1.00),
             # so the label has to show why this one was chosen
             dkb = (tag_pos - vpos) / 1000
+            # tag_stat is r2 for the two LD rules and r for pool_af
             lab = (f"eQTL tag SNP {tag_pos:,}  ({dkb:+.1f} kb, "
-                   + (f"founder r²={tag_stat**2 if tag_meth!='founder_r2' else tag_stat:.2f})"
-                      if tag_meth == "founder_r2"
-                      else f"pool-AF r²={tag_stat**2:.2f})"))
+                   + {"shortread_r2": f"short-read r²={tag_stat:.2f})",
+                      "panel_r2": f"founder r²={tag_stat:.2f})"}.get(tag_meth, f"pool-AF r²={tag_stat**2:.2f})"))
             # a tag outside the window is labelled at the nearer edge, pointing out --
             # drawn at its own x it would sit off-axis and stretch the saved canvas
             if lo <= tag_pos <= hi:
@@ -403,14 +390,6 @@ def plot_locus(sym, pad=8000, with_eqtl=True, compact=False, suffix="", vartag=T
         msg = "no GEA record for this variant — it is not in the gen9 GEA pool"
         if units and _unit_index()["ncal"][units].min() < CR_FLOOR:
             msg += f"\n({absent_reason(units)})"
-        e = e_rows
-        if len(e):
-            e = e.iloc[0]
-            msg += (f"\ngarden-level gradient vs {e.best_axis}: {e.pct_sel:.0f}th percentile"
-                    f" of the selection-aware background")
-            if np.isfinite(e.get("gwas_nlp", np.nan)):
-                msg += (f"\nper-garden GWAS: garden {int(e.gwas_best_garden)}, "
-                        f"$-\\log_{{10}}p$ = {e.gwas_nlp:.2f}")
         ax.annotate(msg, xy=(0.5, 0.5), xycoords="axes fraction", ha="center", va="center",
                     fontsize=8.5, color=TH.MUTED)
     ax.set_ylabel(f"$-\\log_{{10}}p$  GEA ({axis})" if axis else "GEA")

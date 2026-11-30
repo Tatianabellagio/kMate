@@ -18,10 +18,19 @@ Lines of evidence beyond the functional handle (unit level, independent of each 
   U_snp_blind SNP-unique (no Bonferroni SNP within 2 kb) AND not tagged by short-read SNPs (best r2 < 0.2): invisible to a SNP study
 n_extra_lines = U_gea + U_expr + U_regulatory + U_snp_blind (U_protein is part of "function", which leads the ranking).
 
-RANKING (user, 2026-10-02): what matters most is that the SV / indel plausibly has a FUNCTION. Genes are sorted by
-  1 best functional handle (tier, SV ahead of indel within a tier)   2 protein grade of that unit   3 n_extra_lines of the best unit
-  4 gated GEA line of the gene   5 any user theme (flowering, circadian, oxidative stress, temperature, water, light)   6 GEA clusters, p.
+RANKING (user, 2026-10-04; replaces the 2026-10-02 function-first order). Every gene with a GEA hit stays on the list: being a
+hit is enough, and the other lines are shown, never used to drop a gene. Genes are sorted by
+  1 section: genes with an SV hit (Truvari event, > 50 bp) first, then genes with only small-indel hits; a gene in the SV section
+    is represented by its best SV unit
+  2 theme priority: temperature (thermal stress) / circadian / flowering  >  oxidative stress  >  water / light  >  none
+  3 best functional handle (tier F1..F7)   4 protein grade of that unit   5 n_extra_lines of that unit
+  6 gated GEA line of the gene   7 GEA clusters   8 GEA p.
 Raw uncalibrated LFMM p; a candidate net, not a calibrated hit list.
+EVIDENCE ORDER (2026-10-11, a second column, the theme order in `rank` is unchanged): `evidence_rank` sorts genes by
+`evidence_score` = the most lines any one of its units carries (U_gea + U_expr + U_regulatory + U_snp_blind + U_protein) + L_lit
+(gene level, v2_layer_literature.csv, if present; evidence_score_data = without it). evidence_rank sorts on evidence_score_data
+first, then literature strength (lit_level) as a tie-breaker, then gated
+GEA, GEA clusters, GEA p; `evidence_lines` names them.
 Outputs: v2_unit_evidence.csv, v2_candidate_list.csv.   env: kmate. Compute node.
 """
 from __future__ import annotations
@@ -29,8 +38,13 @@ import os, sys
 import numpy as np, pandas as pd
 
 HERE = os.path.dirname(os.path.abspath(__file__)); CONV = os.path.dirname(HERE)
-sys.path.insert(0, HERE); sys.path.insert(0, CONV)
-V2 = os.path.join(CONV, "results", "candidate_list_v2_events_cr50")
+sys.path.insert(0, HERE); sys.path.insert(0, CONV); sys.path.insert(0, os.path.abspath(os.path.join(CONV, "..", "..")))
+import lib                                                       # noqa: E402
+V2 = os.environ.get("V2_DIR", os.path.join(CONV, f"results{lib.VSUF}", "candidate_list_v2_events_cr50"))   # V2_DIR: run on another pool (e.g. hidden variants)
+# rebuilds: V2_EXPR names the expression layer read from V2 (default v2_layer_expression.csv, written by layer_expression.py) and
+# V2_OUT the folder the two outputs go to (default V2)
+EXPR_LAYER = os.environ.get("V2_EXPR", "v2_layer_expression.csv")
+OUT = os.environ.get("V2_OUT", V2)
 
 
 def rd(name, required=True):
@@ -51,9 +65,10 @@ def main():
                                                      "snp_blind_shortread", "tag_join_ambiguous"]),
         "coding": (rd("v2_layer_coding.csv"), ["site_feature", "protein_effect", "consequence", "nmd", "protein_frac_lost", "domain_hit", "domains_hit",
                                                "protein_grade", "repeat_copy", "effect_ambiguous"]),
-        "expr": (rd("v2_layer_expression.csv"), ["status", "n_car_expr", "n_ref_expr", "med_raw_car", "med_raw_ref", "fold", "p_gene", "p_emp"]),
+        "expr": (rd(EXPR_LAYER), ["status", "n_car_expr", "n_ref_expr", "med_raw_car", "med_raw_ref", "mean_car", "mean_ref", "diff",
+                                  "fold", "p_gene", "p_emp", "beta_lmm", "p_lmm"]),
         "tfbs": (rd("v2_layer_tfbs.csv", required=False), None),
-        "eqtl": (rd("v2_layer_eqtl.csv"), ["eqtl_status", "eqtl_nlp", "eqtl_beta", "eqtl_pct", "tag_method", "tag_stat"]),
+        "eqtl": (rd("v2_layer_eqtl.csv", required=False), ["eqtl_status", "eqtl_nlp", "eqtl_beta", "eqtl_pct", "tag_method", "tag_stat"]),
     }
     for name, (L, cols) in layers.items():
         if L is None:
@@ -93,31 +108,79 @@ def main():
     U["tier_rank"] = U.ftier.map({"F1_CDS_disruptive": 1, "F2_CDS_inframe": 2, "F3_UTR": 3, "F4_promoter": 4, "F5_downstream": 5, "F6_intron": 6, "F7_proximal": 7})
     U["rank_value"] = U.tier_rank + np.where(U.vclass.eq("sv"), 0.0, 0.5)
     print(f"tier refinement: {int(demote.sum())} of {int(coding_tier.sum())} coding-tier units demoted to F3 (no protein-changing CDS effect)")
-    U.to_csv(f"{V2}/v2_unit_evidence.csv", index=False)
+    os.makedirs(OUT, exist_ok=True); U.to_csv(f"{OUT}/v2_unit_evidence.csv", index=False)
     print(f"unit evidence: {len(U):,} units | " + " | ".join(f"{c} {int(U[c].sum()):,}" for c in ("U_gea", "U_protein", "U_expr", "U_regulatory", "U_snp_blind")))
 
     # ---- gene level ----
     R = rd("v2_candidate_ranking.csv")                           # step 3: annotation, themes, gene-level GEA evidence, loci
-    best = (U.sort_values(["target_gene", "rank_value", "protein_grade", "n_extra_lines", "gea_nlp"], ascending=[True, True, False, False, False])
+    U["_is_sv"] = U.vclass.eq("sv")                                # SV units represent their gene whenever the gene has one
+    best = (U.sort_values(["target_gene", "_is_sv", "rank_value", "protein_grade", "n_extra_lines", "gea_nlp"],
+                          ascending=[True, False, True, False, False, False])
              .groupby("target_gene").head(1).set_index("target_gene"))
+    U = U.drop(columns="_is_sv")
     G = R.set_index("gene").copy()
     for c in ("unit", "ftier", "vclass", "protein_grade", "n_extra_lines", "rank_value", "consequence", "site_feature", "protein_effect", "domains_hit",
               "U_gea", "U_protein", "U_expr", "U_regulatory", "U_snp_blind", "in_atac", "snp_cosig_2kb", "best_r2_shortread", "expr_fold", "fold", "p_emp", "size"):
         if c in best.columns:
             G[f"best_{c}" if not c.startswith("best_") else c] = best[c]
+    # step 3 described ITS best unit; step 4 can pick another (an SV represents its gene), so the unit's own description is refreshed
+    # from the unit actually chosen -- otherwise CRK45 read as a 5 bp indel while represented by a 1,458 bp SV
+    G["best_unit_class"] = best["vclass"]; G["best_unit_size"] = best["size"].abs().astype("Int64")
+    G["best_unit_te_overlap"] = best["te_overlap"].fillna(False).astype(bool)
+    # evidence order (alongside the theme order in `rank`): the strongest single unit of the gene, counting every independent line
+    # including the protein effect; ties by gated GEA, GEA clusters, GEA p
+    U["_ev"] = U[["U_gea", "U_expr", "U_regulatory", "U_snp_blind", "U_protein"]].sum(axis=1)
+    G["evidence_score"] = U.groupby("target_gene")._ev.max()
+    G["evidence_lines"] = (U.sort_values("_ev", ascending=False).groupby("target_gene").head(1).set_index("target_gene")
+                           [["U_gea", "U_expr", "U_regulatory", "U_snp_blind", "U_protein"]]
+                           .apply(lambda r: ",".join(c[2:] for c, v in r.items() if v), axis=1))
+    U = U.drop(columns="_ev")
+    # which climate variables found the gene (user: always shown with a candidate). gea_sig_axes = union over all its units, in axis order;
+    # best_unit_sig_axes / best_unit_best_axis = the representative unit's own (Bonferroni per class x axis, as the pool)
+    AX = [f"bio{i}" for i in range(1, 20)] + ["pc1", "pc2", "pc3"]
+    axsort = lambda s: ",".join(a for a in AX if a in s)
+    G["gea_sig_axes"] = U.groupby("target_gene").gea_sig_axes.apply(
+        lambda v: axsort({a for x in v.dropna() for a in str(x).split(",")}))
+    G["best_unit_sig_axes"] = best["gea_sig_axes"].map(lambda x: axsort(set(str(x).split(","))) if pd.notna(x) else "")
+    G["best_unit_best_axis"] = best["gea_best_axis"]
     G["n_units_regulatory"] = U.groupby("target_gene").U_regulatory.sum()
     G["n_units_expr"] = U.groupby("target_gene").U_expr.sum()
     G["n_units_snp_blind"] = U.groupby("target_gene").U_snp_blind.sum()
     G["n_units_protein"] = U.groupby("target_gene").U_protein.sum()
     G = G.reset_index()
     G["best_n_extra_lines"] = G.best_n_extra_lines.fillna(0).astype(int)
-    G = G.sort_values(["best_rank_value", "best_protein_grade", "best_n_extra_lines", "L_gea", "theme_any", "gea_n_clusters", "gea_nlp"],
-                      ascending=[True, False, False, False, False, False, False]).reset_index(drop=True)
+    G["section"] = np.where(G.best_vclass.eq("sv"), "1_SV", "2_small_indel")
+    G["theme_priority"] = np.select(
+        [G.theme_temperature | G.theme_circadian | G.theme_flowering, G.theme_oxidative_stress, G.theme_water | G.theme_light],
+        [1, 2, 3], 4)
+    G = G.sort_values(["section", "theme_priority", "best_rank_value", "best_protein_grade", "best_n_extra_lines", "L_gea",
+                       "gea_n_clusters", "gea_nlp"],
+                      ascending=[True, True, True, False, False, False, False, False]).reset_index(drop=True)
     G["rank"] = np.arange(1, len(G) + 1)
+    G["evidence_score"] = G.evidence_score.fillna(0).astype(int)
+    # literature (gene level, layer_literature.py): published stress / climate-adaptation work on the gene. It is prior knowledge, not
+    # evidence from these data, and favours well-studied genes, so evidence_score_data (without it) is kept beside the total
+    Lit = rd("v2_layer_literature.csv", required=False)
+    G["evidence_score_data"] = G.evidence_score
+    if Lit is not None:
+        G = G.merge(Lit, on="gene", how="left")
+        G["L_lit"] = G.L_lit.fillna(False).astype(bool)
+        G["evidence_score"] = G.evidence_score_data + G.L_lit.astype(int)
+        G["evidence_lines"] = [",".join(x for x in (str(e) if pd.notna(e) else "", "lit" if l else "") if x)
+                               for e, l in zip(G.evidence_lines, G.L_lit)]
+    # data lines lead; literature (prior knowledge, favours well-studied genes) only breaks ties within a data score (2026-10-11)
+    if "L_lit" not in G.columns:
+        G["L_lit"] = False
+    G["_litlev"] = G.get("lit_level", pd.Series("none", index=G.index)).map(
+        {"GO_functional+paper": 3, "GO_functional": 2, "paper_title": 1}).fillna(0)
+    ev = G.sort_values(["evidence_score_data", "_litlev", "L_gea", "gea_n_clusters", "gea_nlp"],
+                       ascending=[False, False, False, False, False]).index
+    G.loc[ev, "evidence_rank"] = np.arange(1, len(G) + 1); G["evidence_rank"] = G.evidence_rank.astype(int)
+    G = G.drop(columns="_litlev")
     G.insert(1, "list_version", "v2_events_cr50_GEA_only")
-    G.to_csv(f"{V2}/v2_candidate_list.csv", index=False)
+    G.to_csv(f"{OUT}/v2_candidate_list.csv", index=False)
     print(f"\nranked genes: {len(G):,} | best handle: {G.best_ftier.value_counts().to_dict()}")
-    print(f"wrote {V2}/v2_unit_evidence.csv, v2_candidate_list.csv")
+    print(f"expression layer {EXPR_LAYER}; wrote {OUT}/v2_unit_evidence.csv, v2_candidate_list.csv")
 
 
 if __name__ == "__main__":

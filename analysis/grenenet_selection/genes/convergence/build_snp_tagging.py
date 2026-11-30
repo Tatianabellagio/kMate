@@ -36,7 +36,7 @@ The join is on **chrom + pos + size**, not chrom:pos. 2.14% of arch3 positions c
 several biallelic records (`panel-multiallelic-pos-key-trap`); adding size resolves
 most of that ambiguity, and `tag_join_ambiguous` flags what it cannot.
 
-Outputs: adds columns to results/gea_pool.csv and results/functional_variants.csv
+Outputs: adds columns to results{lib.VSUF}/gea_pool.csv and results{lib.VSUF}/functional_variants.csv
 (rewritten in place), and prints the shadowed/unique x tagged/blind breakdown.
 
 env: kmate.  Run on a compute node.
@@ -52,10 +52,11 @@ sys.path.insert(0, os.path.abspath(os.path.join(HERE, "..", "..")))
 import lib                                                    # noqa: E402
 import axis_clusters as ac                                    # noqa: E402
 
-WZAIN = (f"{lib.GEA}/r2_gea_nonsnp/phase1_replication/results/multiaxis/"
-         "wza_in_clq09_tile")
-TAGDIR = f"{lib.GEA}/r3_persite_gwas/results/sv_snp_ld_v2"
-OUT = f"{HERE}/results"
+# 2026-10-01: the re-run GEA (MAF 0.05 + founder call rate 0.50; SV/non-SNP on
+# truvari events). The pre-filter dir was wza_in_clq09_tile.
+WZAIN = lib.GEA_TILE                                          # tile_cr50{lib.VSUF} (KMATE_PANEL)
+TAGDIR = f"{lib.GEA}/r3_persite_gwas/results/sv_snp_ld_v2{lib.VSUF}"   # r3_persite_gwas/build_tagging_masked.py, the panel version's
+OUT = lib.CONV_RESULTS                                        # results{lib.VSUF}
 
 WIN = 2000              # SNP co-significance window, matches augment_snp_cosig.py
 BLIND_R2 = 0.2          # "SNPs genuinely cannot see it", per build_nonsnp_tagging.py

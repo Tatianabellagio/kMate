@@ -1,44 +1,46 @@
 #!/bin/bash
-# GraffiTE, annotation + TSD only. We already have the pangenome graph and the genotypes, so the two
-# halves of the pipeline that build and genotype a graph are skipped (--genotype false); --vcf enters the
-# workflow directly at the RepeatMasker step.
+# GraffiTE, for its TSD search only. The TE classification itself comes from _submit_te_mask.sh (RepeatMasker with
+# GraffiTE's settings on every SV allele); GraffiTE is run here because its TSD module needs its own masking and
+# OneCode-filtered candidate set. --genotype false: we already have the graph and genotypes; --vcf enters the
+# workflow at the RepeatMasker step.
 #
-# What this adds over the RepeatMasker run we already did:
-#   OneCodeToFindThemAll   stitches fragmented hits into single copies (the 5' LTR / internal / 3' LTR
-#                          problem), so family identity is per COPY rather than per fragment
-#   -s sensitivity         GraffiTE runs RepeatMasker in slow mode, which recovers older, more diverged
-#                          copies that the default setting misses
-#   deletions              the REF sequence of a deletion is annotated exactly like the ALT of an
-#                          insertion, so cargo exists for all 227,851 SV records, not only insertions
-#   TSDs                   target site duplications: direct, library-independent evidence that an
-#                          insertion arose by transposition
+# The local checkout (telib/graffite_src, upstream f37674b) carries graffite_prepTSD_flank_names.patch: upstream
+# commit 3f062c1 named the reference flanks by region while TSD_Match_v2.sh looks them up by SV ID, so every TSD was
+# searched without its flanking sequence (395 PASS of 42,837 before the patch, 17,124 after). The script refuses to
+# run unpatched.
 #
-# NOTE on what the span means. GraffiTE leaves RepeatMasker's low-complexity and small-RNA masking ON, so
-# its `total_match_span` is "covered by any repeat", not "covered by a TE" -- a microsatellite expansion
-# can pass its 0.80 filter. Every hit carries its class, so both numbers are recoverable at parsing: the
-# standard span, and a TE-only span excluding Simple_repeat / Low_complexity / Satellite / *RNA.
+# Scope is GraffiTE's own: indel-typed records (`bcftools view --types indels`; replacement records are skipped)
+# whose OneCode span is > 0.80, with a single TE copy. Helitrons are dropped by OneCode and make no TSD anyway.
 #SBATCH --job-name=graffite
 #SBATCH --account=co_moilab
 #SBATCH --partition=savio4_htc
 #SBATCH --qos=moilab_htc4_normal
 #SBATCH --nodes=1 --ntasks=1 --cpus-per-task=32 --mem=128G
 #SBATCH --time=72:00:00
+#SBATCH --exclude=n0041.savio4
 #SBATCH --output=logs/graffite_%A.out
 set -euo pipefail
-cd "$SLURM_SUBMIT_DIR"
+# absolute, not $SLURM_SUBMIT_DIR: from inside an salloc shell that points at wherever salloc was run
+cd /global/scratch/projects/fc_moilab/tbellg/kmate/analysis/grenenet_selection/r1_sv_negative_selection
 module load nextflow/24.10.4
 T=/global/scratch/projects/fc_moilab/tbellg/kmate/telib
+grep -q -- '-nameOnly' "$T/graffite_src/bin/prepTSD.sh" || {
+  echo "prepTSD.sh is not patched: git -C $T/graffite_src apply $PWD/graffite_prepTSD_flank_names.patch"; exit 1; }
 export NXF_SINGULARITY_CACHEDIR=$T/nxf_cache
 export APPTAINER_CACHEDIR=$T/.apptainer_cache
 export NXF_OPTS="-Xms2g -Xmx8g"
-OUT=$PWD/results/sv_adaptive/graffite/run
-mkdir -p "$OUT" "$T/nxf_work"
+case "${KMATE_PANEL-arch3}" in arch3|arch3v2) ;; *) echo "KMATE_PANEL must be arch3 or arch3v2, not $KMATE_PANEL"; exit 1;; esac
+V=$([ "${KMATE_PANEL:-arch3v2}" = arch3 ] && echo "" || echo "_${KMATE_PANEL}")   # panel version suffix (lib.VSUF)
+R=$PWD; OUT=$R/results/sv_adaptive$V/graffite/run
+WORK=$T/nxf_work_repbase$V      # one Nextflow work dir and launch dir (.nextflow/ session cache) per panel: two panels'
+mkdir -p "$OUT" "$WORK"         # -resume runs must not share them (arch3 keeps its original ones)
+[ -z "$V" ] || cd "$R/results/sv_adaptive$V/graffite"
 nextflow run $T/graffite_src/main.nf \
-  --vcf  "$PWD/results/sv_adaptive/graffite/sv_sites.vcf" \
+  --vcf  "$R/results/sv_adaptive$V/graffite/sv_sites.vcf" \
   --reference /global/scratch/users/tbellg/pang/pang_1001gplus/20260209_Exposito-Alonso/chr_only/TAIR10.chr.iupacN.fa \
-  --TE_library "$T/combined_tair10_repbase.rm.lib" \
+  --TE_library "$T/repbase_athrep.rm.lib" \
   --genotype false \
   --out "$OUT" \
   --repeatmasker_memory 100G --repeatmasker_time '48h' \
-  -profile standard -work-dir "$T/nxf_work" -resume
-echo "[$(date)] graffite done"
+  -profile standard -work-dir "$WORK" -resume
+echo "[$(date)] graffite done: $(awk '$NF=="PASS"' "$OUT/3_TSD_search/TSD_summary.txt" | wc -l) TSD PASS of $(wc -l < "$OUT/3_TSD_search/TSD_summary.txt") tested"

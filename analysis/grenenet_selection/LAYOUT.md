@@ -13,7 +13,7 @@ undocumented directories at this top level became the nine sections below.
 
 ```
 analysis/
-  grenenet_selection/          <- this tree: GrENE-Net selection analyses
+  grenenet_selection/          <- this tree: GrENE-net selection analyses
       lib.py                   <- shared loaders. STAYS at this level.
       README.md  LAYOUT.md  GLOBAL_MODE_DECISION.md  EXPORT_MANIFEST.md
       logs/                    <- SLURM job logs (sbatch writes here)
@@ -24,7 +24,7 @@ analysis/
           results/             <- everything those scripts write
               plots/           <- figures. never loose beside the data
           <subproject>/        <- same scripts+results/ shape, one level down
-  panel_qc/                    <- kMate panel/method QC (NOT GrENE-Net biology)
+  panel_qc/                    <- kMate panel/method QC (NOT GrENE-net biology)
 ```
 
 | section | what belongs in it | scripts | subprojects |
@@ -35,17 +35,18 @@ analysis/
 | `extras/` | side investigations that are **not** one of the three results | 23 | `driver_passenger/` |
 | `common/` | inputs shared by more than one section (AF store, per-gen and pool matrices, p0, founder h) | 10 | `rerun_kfw_hb/` |
 | `blocks/` | LD-block / analysis-unit definition (what a test unit *is*) | 39 | `hap_blocks/`, `bigld_env/` |
-| `wza/` | the WZA block-aggregation method: shared `wza_script.py` + the investigation that settled the regime | 1 | `investigation/` |
 | `genes/` | which genes, and are they real: `attribution/` (block→gene from the GWAS) and `dissection/` (per-locus validation from the GEA) | — | `attribution/`, `dissection/` |
 | `qc/` | QC of *this* analysis (coverage, panel overlap, seed-mix identifiability) | 10 | `seedmix_validation/` |
-| `archive_gea/` | ⚠ **retired GEA tracks** (2026-08-25): WZA block aggregation, quasi-binomial, kendall. Nothing here is live — see its `README.md` | — | mirrors the old tree |
+| `archive_gea/` | ⚠ **retired GEA tracks** (2026-08-25): WZA block aggregation, quasi-binomial, kendall (and `wza/`). Nothing here is live — see its `README.md` | — | mirrors the old tree |
+| `archive_burden/`, `archive_expression/`, `archive_convergence/` | ⚠ **retired 2026-10-17/18**: the burden pipeline before `burden/`, the expression rules before `lib.expression`, the frozen first candidate list. Nothing here is live — each has a `README.md` and `MANIFEST.csv` | — | mirror the old tree |
 
 **`archive_gea/` is a deliberate exception to rule 1 below.** It is a second top-level
 archive alongside `archive/`, created 2026-08-25 when the GEA line narrowed to raw
 per-record LFMM. It is separate from `archive/` (and named prominently) specifically so
 that an agent scanning this tree cannot miss that the WZA / multi-model machinery is
-dead. Do not add new work to it, and do not create a third archive: anything else that
-retires goes in `archive/`.
+dead. Do not add new work to it. Since 2026-10-17 the audit rules (`AUDITING.md`) retire a superseded topic to its own
+`archive_<topic>/` (mirroring the tree, with `README.md` + `MANIFEST.csv`), so a whole retired line stays visible as one
+unit: `archive_burden/`, `archive_expression/`, `archive_convergence/`. Small one-off retirements still go to `archive/`.
 
 **Production GEA input = `results/multiaxis/tile_cr50/`** (88 files = 4 classes × 22 axes;
 2026-09-30 re-run: SVs as Truvari events, MAF ≥ 0.05 + call rate ≥ 0.50; see
@@ -151,8 +152,8 @@ Traps, all of which have bitten this tree:
   that path is a symlink to the real repo root — but prefer the `__file__`-
   relative form.
 
-**7. Retire, don't delete.** Superseded work moves to `archive/` with a note
-saying what replaced it. Before moving anything, grep for inbound references:
+**7. Retire, don't delete.** Superseded work moves to `archive/` (or a topic's `archive_<topic>/`, see `AUDITING.md`) with a
+note saying what replaced it. Before moving anything, grep for inbound references:
 several directories here look stale but are load-bearing (see below).
 
 **8. Do not rewrite paths inside `archive/`.** Archived scripts were written
@@ -181,7 +182,7 @@ Checked during the cleanup — do not retire these on a name-based hunch:
 | looks stale | actually |
 |---|---|
 | `blocks/results/blocks_recompute/` | superseded as the production block map, but `blocks/_build_blockcoherence_nb.py` still globs its `panel_support_tag` / `missing_sensitivity` CSVs for two notebook panels |
-| `r3_persite_gwas/results/sv_snp_ld/` | not an LD result at all — holds the GrENE-Net VCF and extracted short-read genotypes, i.e. the *input* to the `sv_snp_ld_v2*` tables |
+| `r3_persite_gwas/results/sv_snp_ld/` | not an LD result at all — holds the GrENE-net VCF and extracted short-read genotypes, i.e. the *input* to the `sv_snp_ld_v2*` tables |
 | `r1_sv_negative_selection/_temporal_s_*.py`, `_compute_s_*.py` | audited 2026-07-15 and found to test genuinely different statistics. The docs around them contain *retractions* of a superseded label, not declarations of one |
 | `r2_gea_nonsnp/phase1_replication/annotate_gene_function.py` | superseded as an annotator, but still imported for its `mygene_batch` helper |
 | `qc/seedmix_validation/fix_seedmix/`, `fix_norm/` | labelled abandoned arms, but later arms still read their cached counts |

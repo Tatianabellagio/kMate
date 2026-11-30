@@ -20,19 +20,23 @@
 #   $PY analysis/grenenet_selection/common/build_af_store.py init --out-dir analysis/grenenet_selection/common/results/af_store
 #   N=$($PY -c "import json;print(json.load(open('analysis/grenenet_selection/common/results/af_store/meta.json'))['n_samples'])")
 #   CHUNK=70; NT=$(( (N + CHUNK - 1) / CHUNK ))
-#   sbatch --array=1-${NT}%32 --export=ALL,OUT_DIR=analysis/grenenet_selection/common/results/af_store,CHUNK=$CHUNK \
-#     analysis/grenenet_selection/common/build_af_store_array.sh
+#   sbatch --array=1-${NT}%32 --export=ALL,CHUNK=$CHUNK analysis/grenenet_selection/common/build_af_store_array.sh
+# (OUT_DIR defaults to lib.AF_STORE of KMATE_PANEL.) arch3v2 panel: `export KMATE_PANEL=arch3v2` first (init then reads
+#   common/rerun_arch3v2/evolved, lib.OUT) and use analysis/grenenet_selection/common/results/af_store_arch3v2
+#   (= lib.AF_STORE) in place of .../af_store in the init and N= lines.
 
 set -uo pipefail
 cd /global/scratch/users/tbellg/kmate
 mkdir -p logs
 PY=/global/home/users/tbellg/miniforge3/envs/kmate/bin/python
 
-: ${OUT_DIR:?Set OUT_DIR to the af_store directory (after running init)}
+case "${KMATE_PANEL-arch3}" in arch3|arch3v2) ;; *) echo "KMATE_PANEL must be arch3 or arch3v2, not $KMATE_PANEL"; exit 1;; esac
+V=$([ "${KMATE_PANEL:-arch3v2}" = arch3 ] && echo "" || echo "_${KMATE_PANEL}")      # lib.VSUF
+OUT_DIR=${OUT_DIR:-/global/scratch/projects/fc_moilab/tbellg/kmate/analysis/grenenet_selection/common/results/af_store$V}   # = lib.AF_STORE
 CHUNK=${CHUNK:-70}
 START=$(( (SLURM_ARRAY_TASK_ID - 1) * CHUNK ))
 
-echo "[$(date)] task=${SLURM_ARRAY_TASK_ID} start=${START} count=${CHUNK} out=${OUT_DIR}"
+echo "[$(date)] task=${SLURM_ARRAY_TASK_ID} start=${START} count=${CHUNK} out=${OUT_DIR} panel=${KMATE_PANEL:-arch3v2}"
 $PY -u analysis/grenenet_selection/common/build_af_store.py convert \
-    --out-dir "$OUT_DIR" --start "$START" --count "$CHUNK"
+    --out-dir "$OUT_DIR" --start "$START" --count "$CHUNK" || exit 1     # a failed convert must fail the task (afterok)
 echo "[$(date)] task=${SLURM_ARRAY_TASK_ID} done"

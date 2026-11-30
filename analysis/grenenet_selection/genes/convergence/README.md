@@ -1,5 +1,80 @@
 # convergence — one candidate pool from both scans, ranked by lines of evidence
 
+> ## The paper's GEA numbers (2026-10-20): start at `r2_gea_nonsnp/phase1_replication/README.md`
+>
+> The production GEA chain, its run order (`_submit_gea.sh`) and its checks are documented there. The steps that live in
+> this folder: `event_gea/` (the SV / non-SNP event arm), `class_signal_counts.py` (significant blocks per class),
+> `annotate_gea_universe.py` + `gea_hit_landscape_data.py` + `gea_sv_cargo_data.py` (per-unit region, hit and content
+> tables) and **`gea_results_numbers.py` → `results_arch3v2/gea_results_numbers.csv`, every number of the GEA Results section**
+> (the arch3 copy stays in `results/`).
+> The candidate list is `v2/` (driver `bash v2/run_v2.sh [all|layers]`, panel from `KMATE_PANEL`, default arch3v2) →
+> `results_arch3v2/candidate_list_v2_events_cr50/` (production, arch3v2 panel, 30 gardens); the arch3-era list stays in
+> `results/candidate_list_v2_events_cr50/` (`KMATE_PANEL=arch3`). Unit ids differ between the two.
+> **GEA hit landscape, panel arch3v2 (since 2026-10-22).** `_build_gea_hit_landscape_nb.py` builds
+> `notebooks/lfmm/gea_hit_landscape{VSUF}.ipynb` (arch3v2 `gea_hit_landscape_arch3v2.ipynb`, plots in
+> `notebooks/plots_arch3v2/gea_hit_landscape/`; the arch3 notebook stays as `gea_hit_landscape.ipynb`). Its data steps
+> `gea_region_baseline.py` (section 2b) and `gea_promoter_regulatory.py` (2e, FIMO motif scans) read and write
+> `results{VSUF}/`; driver `bash _submit_gea_promoter_regulatory.sh` (data, then the notebook). Markdown numbers are
+> computed by the builder from those tables. The paper figure `panel_figure_gea/` is `notebooks/gea_draft_arch3v2.ipynb`
+> (see `notebooks/paper_figures/README.md`). The rest of this README describes the frozen
+> pre-floor candidate pool and is kept for the record.
+
+> ## ⚠ STALE — frozen 2026-09-30, superseded by the call-rate-filtered re-run
+>
+> **Everything below was computed WITHOUT a founder call-rate filter, and ~9% of the non-SNP
+> and ~19% of the SV hit list comes from records that are miscalibrated.** Kept for the
+> record and for comparison; **do not develop it further** and do not add candidates to it.
+>
+> **What was found.** kMate's projection `AF = (h @ var_pa) / (h @ var_called)` returns the
+> allele frequency *within the called founders*. Where PanGenie fails, that is 78 of 231, and
+> the conditional frequency of a 78-founder subpopulation varies **less** across gardens than
+> the population frequency does — the climate-orthogonal part of the variation is carried
+> largely by the founders being dropped. The slope on climate is unchanged (identical to
+> within 1%), but the residual scatter falls ~26%, so the same effect draws a much smaller
+> p-value. These records are a **different estimand, not a noisier one**, and they draw an
+> inflated threshold.
+>
+> Measured within matched MAF strata: the 78-only stratum runs λ **2.15–2.27** against
+> **1.67–1.80** for well-called records, at ~1.7–2× the Bonferroni hit rate; the 0.50–0.90
+> band is indistinguishable from fully called. Worked end-to-end at FLC
+> (`notebooks/flc_case.ipynb`): filling the 153 missing founders from the phase-1 panel while
+> keeping kMate's own `h` makes kMate agree with hapFIRE at **r = 0.997** (from 0.68) and
+> drops the gradient from r = −0.673 to −0.547, onto phase-1's −0.538.
+>
+> **The re-run** applies `--min-call-rate 0.50` in `build_class_matrices.py` →
+> `results/class_matrices_cr50/` → `results/multiaxis/lfmm_cr50/`.
+> Evidence: `multiaxis/callrate_calibration.py`, `multiaxis/callrate_floor_effect.py`,
+> `notebooks/flc_case.ipynb`, `notebooks/pangenie_accuracy.ipynb`.
+>
+> **Caveat on the candidates.** The floor removes 5 of the 11 five-line variants, including
+> **GPX6** — whose block is 100% low-call (8.4× enrichment over the window). GPX6 is a harder
+> case than FLC: only 9.7% of its significant SNPs exist in the phase-1 catalogue at all, so
+> the fill test is mostly unrunnable there and "phase-1 missed it" carries no information.
+> Treat its exclusion as unresolved rather than settled.
+
+> ## Current inputs (panel arch3v2, since 2026-10-22) — where the body below conflicts, this block and the code win
+>
+> - **GEA input:** `r2_gea_nonsnp/phase1_replication/results/multiaxis/tile_cr50_arch3v2/` (`lib.GEA_TILE`) — the production
+>   table, a hybrid by design: `snp` and `smallindel` are record-level (record == unit); `sv` and `nonsnp` are **Truvari
+>   event** scans from `event_gea/cr50_arch3v2/` (`unit` is the join key; the sv and smallindel units partition the nonsnp
+>   units exactly). The previous panel's tables (arch3, rebuilt 2026-10-01 on the call-rate re-run) stay in `tile_cr50/` and
+>   `event_gea/cr50/` for reproduction only (`KMATE_PANEL=arch3`).
+> - **Filters, both arms:** MAF >= 0.05 on the generation-9 pool-mean frequency; called in >= 116 of 231 founders (50%; for an event,
+>   called at *any* member record); LFMM ridge K = 16, 346 pools in 30 gardens (site 33 excluded, `lib.EXCLUDED_SITES`),
+>   22 axes (bio1-19, pc1-3); raw p, no GIF (lambda recorded: `lfmm_cr50_arch3v2/*_gif.txt` for the record arm, and per
+>   class x axis for all four classes in `multiaxis/raw_block_significance_lfmm_tile_cr50_arch3v2.csv`; the event arm's
+>   `lambda_by_axis.csv` exists only in the arch3 `event_gea/cr50/`).
+> - **Gene folders:** one tree for every panel, under `genes/`: `top_candidates/` and `ranked/` (hand-curated dossiers),
+>   `candidates/` (the catalog of the arch3v2 v2 list, one `<rank>_<SYM>/` folder per gene), `unranked/` (new genes the user
+>   selected), `old_candidates/` (dossiers no longer significant on arch3v2, with `MANIFEST.csv` giving the reason).
+>   `dossier_paths.py` is the one lookup.
+> - **Significance / blocks:** Bonferroni 0.05 / n units per class x axis (never divided across axes); blocks = the clq r2 = 0.9 tiling
+>   with `merge_small_blocks` OFF (`multiaxis/reblock_cr50.py`). The older `wza_in_clq09_tile` directory and the merge rule are retired.
+> - **Record-level `sv` / `nonsnp`** in `lfmm_cr50/` and `class_matrices_cr50/` are the comparison arm only, not production.
+> - **Not on the re-run:** the GWAS arm (`gwas_pool.csv` is the 2026-09-17 GEMMA pool, before the call-rate floor, on the arch3
+>   panel), so `L_gwas` and `L_cross` mix a pre-floor GWAS with the call-rate-filtered GEA; only `L_gea` is fully on the re-run.
+
+
 Built 2026-08-26. The third layer under `genes/`, alongside `attribution/` (block→gene
 from the GWAS) and `dissection/` (per-locus validation from the GEA). Those two are
 organised by *which scan they came from*; this one exists precisely to **cross them**.
@@ -10,11 +85,11 @@ Neither upstream scan is calibrated well enough to rank on p-value:
 
 | scan | inflation | reference |
 |---|---|---|
-| GEA — raw per-record LFMM, 22 climate axes | λ ≈ 1.72 median, up to **3.13** (pc3) | memory `raw-lfmm-over-wza-decision` |
+| GEA — raw per-record LFMM, 22 climate axes | λ ≈ 1.78 median, up to **3.21** (pc3) on arch3v2 (`raw_block_significance_lfmm_tile_cr50_arch3v2.csv`) | memory `raw-lfmm-over-wza-decision` |
 | GWAS — 30 per-garden GEMMA scans on `s` | λ ≈ 1.0 but the **tail is 5–60× inflated**, worst where the hits are | memory `persite-gwas-low-mac-tail-inflation` |
 
 Both failure modes are structure artifacts, but they act on **different traits**
-(site climate vs. founder selection coefficient), **different units** (352 pools vs.
+(site climate vs. founder selection coefficient), **different units** (346 pools vs.
 231 founders) and **different software** (LFMM vs. GEMMA). So a locus seen by both is
 not explained by either one's inflation, and recurrence *within* a scan — across
 uncorrelated climate clusters, or across independent gardens — is not what a single bad
@@ -47,8 +122,9 @@ Every variant is assigned to a gene **at its own position** via the TAIR10 GFF, 
 
 **1. Climate axes are correlated, so `n_axes` overcounts.** A variant significant on
 five temperature axes has one line of evidence, not five. `axis_clusters.py` derives
-the correlation structure from the data — average-linkage on 1 − |r| over the 31 site
-climate vectors — giving **7 clusters at |r| ≥ 0.6**:
+the correlation structure from the data — average-linkage on 1 − |r| over the site
+climate vectors — giving **7 clusters at |r| ≥ 0.6** (built on the previous panel's 31 sites; recomputed 2026-10-23 on
+the 30 arch3v2 gardens, the clusters are identical):
 
 | cluster | axes |
 |---|---|
@@ -103,6 +179,8 @@ already flagged as "possibly one adaptive haplotype" in memory
 | `theme_master.py` | stress / temperature / circadian-light / flowering tags | `results/themed_candidates.csv` |
 | `plot_candidate_overview.py` | shortlist + theme composition + genome distribution | `results/plots/candidate_overview.{png,pdf}` |
 | `plot_top_loci.py` | drives `dissection/plot_locus_combined.py` for the top candidates | `results/plots/loci/` |
+| `coding_evidence.py` | the **coding track**: protein consequence, NMD call, Pfam domains, expression tested only where the mechanism predicts it | `results/coding_evidence.csv` |
+| `audit_candidate.py` | end-to-end audit of one candidate: 11 checks, every rival variant on the haplotype tested for a mechanism | `results/audit/<SYM>_{audit.txt,rivals.csv}` |
 
 Run order: `axis_clusters` → `build_gea_pool` → `build_gwas_pool` → `build_convergence`
 → `build_functional_variants` → `build_snp_tagging` → `build_master_table` →
@@ -314,7 +392,9 @@ configuration.
 > value of the 1-in-1,200 number is that SKS3 was *independently* at 5 lines of evidence
 > before its cargo was examined, and the insertion sits in an ATAC-accessible promoter
 > 364 bp from its TSS with `content_class = dup_nongenic` — i.e. the ABRE array was copied
-> from elsewhere in the genome. Regulatory-element capture by duplication is a describable
+> from elsewhere in the genome. *(That class came from the BLAST-vs-TAIR10 classification, retired 2026-10-07;
+> `content_class` now holds the project's 8 classes (`sv_event_gcargo.csv`). Re-read SKS3's class after the
+> rerun before relying on this sentence.)* Regulatory-element capture by duplication is a describable
 > mechanism. It still does not add a line: `L_cargo` stays withdrawn, and cargo as a class
 > carries no signal.
 
@@ -359,6 +439,63 @@ change the primary for **58 of 909** promoter variants across 43 gene pairs — 
 shortlist genes (AT3G44010→AT3G44020, AT5G45740→AT5G45745, AT5G57270→AT5G57280,
 AT1G13440→AT1G13448, AT5G48280→AT5G48290) — so it is **not** applied without a decision.
 
+### The coding track (`coding_evidence.py`)
+
+The main matrix was built around GPX6, a promoter deletion, and three of its seven lines —
+mechanism, chromatin, motif — are only defined at regulatory positions. A coding indel can
+reach at most climate + locus + gwas + mechanism + expression, so **`n_lines` is not
+comparable between a promoter variant and a coding one**, and the top of the ranking leans
+to promoters by construction. Measured over the 3,009 scored variants: coding and
+promoter/5′UTR variants satisfy the two scan-derived lines at the *same* rate (climate +
+locus, 0.57 vs 0.58 per variant), but only promoters can earn chromatin (36%) and motif
+(16%), so 9.4% of promoter variants reach ≥ 4 lines against 2.2% of coding ones.
+
+This track scores the 89 CDS-affecting variants on their own terms:
+
+- **Consequence**, from the transcript model (`build_sv_hit_dossier.tx_effect`) plus an
+  **NMD call** — a premature stop more than 50 nt upstream of the last exon-exon junction:
+  `gene_loss` · `ptc_nmd` · `ptc_escape` · `coding_sv` · `cterm` · `inframe` · `synonymous`.
+  ⚠ The upstream annotator labels an in-frame deletion `CDS:truncating` ("protein ends at
+  1330 of 1480 aa") because the protein is shorter. Those are re-classified here; treating
+  them as premature stops would have called NMD on a clean in-frame deletion.
+- **Pfam domains** from InterPro (by UniProt accession, cached) — does the affected residue
+  range hit a domain, and is the UniProt length the same as the TAIR model's.
+- **Expression, only where the mechanism predicts it.** A premature stop that triggers NMD
+  lowers the transcript, and a whole-gene deletion removes it, both constitutively — so one
+  rosette dataset can see them. An in-frame change, a missense or a last-exon truncation
+  alters the protein and leaves the mRNA alone, so a null expression result says nothing
+  about those. `L_expr_pred` is therefore tested **one-sided** and counted only for
+  `gene_loss` / `ptc_nmd`; everything else carries `expr_unexpected` instead, which flags an
+  expression difference with no predicted mechanism — a pointer at a linked regulatory
+  variant, not evidence for the coding variant.
+- **Flags**: `repeat_copy` (the indel changes a repeat copy number — the least reliable
+  indel call class), `effect_ambiguous` (same-length alleles at the key with different
+  effects), `isoforms_disagree`, `uniprot_len_mismatch`, plus the genotype flags.
+
+> ⚠ **The rosette dataset is a weaker instrument here than it looks.** 55% of coding-hit
+> genes are silent in 1001T rosettes, against 36% of promoter-hit genes, so of the 21
+> variants whose mechanism predicts lower expression only 6 are testable at all. An
+> untested prediction is not a failed one — read `expr_expect` and `gene_silent` together
+> before quoting any coding candidate's expression as negative.
+
+### `audit_candidate.py` — the GPX6 audit, for any candidate
+
+`audit_gpx6.py` re-derived every link behind one candidate and is the template for what a
+shortlist entry has to survive. This generalises it to any `store_row` and folds in
+`gpx6_rival_snps.py`'s question (do the variants that track the climate as well as this one
+have a mechanism?), which is asked of **SNP and non-SNP rivals alike**, with the
+transcript-level consequence for each. Three checks are new:
+
+- **Robustness** (6): leave-one-garden-out range, the gradient without the garden-4
+  founder-sweep set (4, 43, 45, 32), and the best axis once pc3 and bio15 are dropped.
+- **Selection-aware calibration** (7): the own-axis percentile quoted for GPX6 (99.92nd)
+  compares one chosen axis against a background record's *same* axis. Since the axis was
+  picked as the best of 22, the fair comparison is best-of-22 against best-of-22 — which
+  puts the same GPX6 gradient at the **98.58th** percentile. Both are printed; quote the
+  selection-aware one.
+- **Call reliability** (9): call rate against same-class records within 1 Mb, plus the
+  repeat context of the call itself.
+
 ### ⚠ `size_inferred` — the multiallelic trap, in this pipeline
 
 The per-garden GWAS arrays carry **only chrom/pos, no allele**, so `build_gwas_pool.py`
@@ -373,7 +510,7 @@ Chr4:12,169,155 is **GWAS-derived**, and the panel has **8 records** at that pos
 with length differences 0,1,1,1,1,1,1,2. The pipeline picked the largest (2 bp). Seven
 of the eight would still shift the reading frame, so "frameshift" survives — but "2 bp"
 does not, and the tagging join on chrom+pos+size missed for the same reason. GEA-derived
-variants are unaffected: `wza_in_clq09_tile` carries real ref_len/alt_len.
+variants are unaffected: the GEA tables (now `tile_cr50_arch3v2`, before that `tile_cr50` and `wza_in_clq09_tile`) carry real ref_len/alt_len.
 
 Run in the `kmate` env on a compute node, in that order. `build_gea_pool.py` reads
 ~2 GB of CSV (~35 s); `build_convergence.py` parses the full TAIR10 GFF and calls the

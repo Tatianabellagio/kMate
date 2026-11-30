@@ -11,10 +11,11 @@ annotates the REF sequence of a deletion the same way it annotates the ALT of an
 dropped: GraffiTE's annotation path reads only REF and ALT, and `--genotype false` skips the step that
 would need them.
 """
-import gzip, os
+import gzip, os, sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import lib                                  # KMATE_PANEL picks the panel version
 
-PROJ = "/global/scratch/projects/fc_moilab/tbellg/kmate"
-OUT = f"{os.path.dirname(os.path.abspath(__file__))}/results/sv_adaptive/graffite"
+OUT = f"{lib.SV_ADAPTIVE}/graffite"          # the panel version's SV layer (arch3: results/sv_adaptive)
 os.makedirs(OUT, exist_ok=True)
 MINSV = 50
 dst = f"{OUT}/sv_sites.vcf"
@@ -24,7 +25,7 @@ with open(dst, "w") as o:
     o.write("##fileformat=VCFv4.2\n")
     for i in range(1, 6):
         ch, cl = f"Chr{i}", f"chr{i}"
-        src = f"{PROJ}/panel/arch3/{cl}/merged_231_{cl}_final.vcf.gz"
+        src = lib.panel_vcf(cl)
         rec_in_chrom = 0
         with gzip.open(src, "rt") as fh:
             for line in fh:

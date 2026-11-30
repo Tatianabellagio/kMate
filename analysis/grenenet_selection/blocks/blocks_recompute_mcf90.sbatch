@@ -15,8 +15,11 @@
 # 0.5 map is preserved for comparison. gpart::BigLD lives in r_env; needs LD_LIBRARY_PATH.
 
 set -euo pipefail
-cd /global/scratch/users/tbellg/kmate
-mkdir -p logs analysis/grenenet_selection/blocks/results/blocks_mcf90
+cd /global/scratch/projects/fc_moilab/tbellg/kmate
+# panel version (KMATE_PANEL, as lib.PANEL): founders from panel/$V, map written to results/blocks_mcf90$S (read back by
+# blocks_tiling.load_blocks through lib.VSUF). Submit with -o / -e under logs/ when not arch3: the --output above is arch3's.
+V=${KMATE_PANEL:-arch3v2}; S=""; [ "$V" = arch3 ] || S="_$V"
+mkdir -p logs analysis/grenenet_selection/blocks/results/blocks_mcf90$S
 export LD_LIBRARY_PATH=/usr/lib64:${LD_LIBRARY_PATH:-}
 
 CHRS=(Chr1 Chr2 Chr3 Chr4 Chr5)
@@ -27,8 +30,8 @@ RSCRIPT=/global/home/users/tbellg/miniforge3/envs/r_env/bin/Rscript
 
 echo "[$(date)] $CHR : BigLD CLQcut=0.9, min-called-frac=0.9"
 $PY analysis/grenenet_selection/blocks/recompute_blocks.py \
-    --var-pa-prefix panel/arch3/${chrlc}/var_pa_231_arch3_${chrlc} \
+    --var-pa-prefix panel/$V/${chrlc}/var_pa_231_${V}_${chrlc} \
     --chrom "$CHR" --corr 0.2 --window 50 --maf 0.05 --clqcut 0.9 --min-called-frac 0.9 \
-    --out analysis/grenenet_selection/blocks/results/blocks_mcf90/${chrlc}_clq0.9 \
+    --out analysis/grenenet_selection/blocks/results/blocks_mcf90$S/${chrlc}_clq0.9 \
     --rscript "$RSCRIPT" --bigld-dir /global/scratch/users/tbellg/HapFM/bin
 echo "[$(date)] $CHR done"

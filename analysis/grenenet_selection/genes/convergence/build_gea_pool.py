@@ -1,11 +1,19 @@
 #!/usr/bin/env python
-"""GEA candidate pool: every Bonferroni-significant NON-SNP record, 22 climate axes.
+"""GEA candidate pool: every Bonferroni-significant NON-SNP unit, 22 climate axes.
+
+REBUILT 2026-10-01 on the re-run GEA (`tile_cr50`). Two changes carry into this pool:
+  * a founder call-rate floor of >= 0.50 on top of MAF >= 0.05. Variants called in only the
+    78 long-read founders are a different estimand, not a noisier one, and they drew inflated
+    thresholds (lambda 2.15-2.27 vs 1.67-1.80) -- see notebooks/flc_case.ipynb. The previous
+    pool, built 2026-09-22 without this floor, contains candidates the floor now removes.
+  * SV and pooled non-SNP are scanned as truvari EVENTS, so one SV is one candidate instead of
+    one per arch3 assembly path.
 
 What goes in
 ------------
 Union over cls in {sv, smallindel, nonsnp} x axis in {bio1..19, pc1, pc2, pc3} of the
-raw per-record LFMM p-values in `wza_in_clq09_tile`, at per-(class x axis) genome-wide
-Bonferroni (0.05 / n_records, MAF > 0.05).
+raw per-unit LFMM p-values in `tile_cr50`, at per-(class x axis) genome-wide
+Bonferroni (0.05 / n_units, MAF > 0.05 and call rate >= 0.50).
 
 Two deliberate choices, both set with the user 2026-08-26:
 
@@ -55,11 +63,11 @@ sys.path.insert(0, os.path.abspath(os.path.join(HERE, "..", "..")))
 import lib                                                    # noqa: E402
 import axis_clusters as ac                                    # noqa: E402
 
-WZAIN = (f"{lib.GEA}/r2_gea_nonsnp/phase1_replication/results/multiaxis/"
-         "wza_in_clq09_tile")
+WZAIN = (f"{lib.GEA}/r2_gea_nonsnp/phase1_replication/results/multiaxis/"     # every path: the panel version's
+         f"tile_cr50{lib.VSUF}")
 LAMTAB = (f"{lib.GEA}/r2_gea_nonsnp/phase1_replication/results/multiaxis/"
-          "raw_block_significance_lfmm.csv")
-OUT = f"{HERE}/results"
+          f"raw_block_significance_lfmm_tile_cr50{lib.VSUF}.csv")
+OUT = f"{HERE}/results{lib.VSUF}"
 
 AXES = ac.AXES                                   # bio1..19 + pc1,pc2,pc3
 CLASSES = ["sv", "smallindel", "nonsnp"]         # non-SNP layer only
@@ -69,7 +77,8 @@ LAM_CLEAN = 2.0                                  # "not one of the badly inflate
 
 def lambda_table() -> dict[tuple[str, str], float]:
     d = pd.read_csv(LAMTAB)
-    d = d[d.model == "lfmm"]
+    if "model" in d.columns:
+        d = d[d.model == "lfmm"]
     return {(r.cls, r.axis): float(r.lam) for r in d.itertuples()}
 
 
@@ -97,7 +106,7 @@ def sig_records() -> pd.DataFrame:
             s["axis"] = ax
             s["nlp"] = -np.log10(s.pval.clip(lower=1e-300))
             s["lam"] = lam.get((cls, ax), np.nan)
-            frames.append(s[["cls", "axis", "block", "chrom", "pos", "ref_len",
+            frames.append(s[["unit", "cls", "axis", "block", "chrom", "pos", "ref_len",
                              "alt_len", "MAF", "nlp", "lam"]])
     if not frames:
         raise SystemExit("no significant records found")
@@ -108,11 +117,20 @@ def collapse(R: pd.DataFrame, cl: dict[str, str]) -> pd.DataFrame:
     """One row per unique variant, with recurrence over axes AND axis clusters."""
     R = R.copy()
     R["cluster"] = R.axis.map(cl)
-    key = ["chrom", "pos", "ref_len", "alt_len"]
+    # Collapse on the integer unit id, NOT on (chrom,pos,ref_len,alt_len). That tuple is not a
+    # key: 4.9% of small-indel units and 0.2% of SV events share one, so collapsing on it merges
+    # distinct variants into a single candidate. (Before the event re-run it was 21.7% of SV
+    # records -- collapsing to events fixed most of it, but short indels are not collapsed.)
+    # The coordinate columns are still carried, so downstream position joins are unaffected.
+    key = ["unit"]
     R = R.sort_values("nlp", ascending=False)
     g = R.groupby(key, sort=False)
 
     out = g.agg(
+        chrom=("chrom", "first"),
+        pos=("pos", "first"),
+        ref_len=("ref_len", "first"),
+        alt_len=("alt_len", "first"),
         MAF=("MAF", "first"),
         best_axis=("axis", "first"),
         best_nlp=("nlp", "max"),

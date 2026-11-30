@@ -1,7 +1,9 @@
 #!/usr/bin/env python
 """Simulate one pool: mosaic genomes, paired-end reads, per-record truth.
 
-Usage: python simulate.py POOL_ID      (POOL_ID as listed by runs.py; writes config.POOLS/POOL_ID/)
+Usage: python simulate.py POOL_ID [--truth]   (POOL_ID as listed by runs.py; writes config.POOLS/POOL_ID/)
+       --truth: only add the truth tables a finished pool lacks (e.g. a variant panel added to its founder set), from
+       its ancestry.tsv and shares.tsv; the reads are not touched.
 
 1. Mosaics (sims/scripts/make_recomb_mosaics.py). n individuals are drawn from the founder set without replacement
    (at most one per founder), then reproduce for `gen` generations, each offspring a clone of
@@ -90,13 +92,28 @@ def main(pool_id):
     shutil.rmtree(f"{out}/haps")
 
     # 3. truth
-    for panel in fs["truth"]:
-        pre = C.VARIANT_PANELS[panel]["prefix"]
-        run(C.PYTHON, C.TRUTH, "--ancestry", f"{out}/ancestry.tsv", "--shares", f"{out}/shares.tsv",
-            "--var-pa", f"{pre}.var_pa.npz", "--var-called", f"{pre}.var_called.npz", "--var-meta", f"{pre}.meta.npz",
-            "--out", f"{out}/truth_{panel}.tsv.gz")
+    truth(pool, out)
     open(f"{out}/DONE", "w").close()
 
 
+def missing_truth(pool):
+    return [p for p in C.FOUNDER_SETS[pool.founders]["truth"] if not os.path.exists(f"{C.POOLS}/{pool.id}/truth_{p}.tsv.gz")]
+
+
+def truth(pool, out):
+    """Every truth table of the pool's founder set that is not there yet (written to a temporary name, then renamed)."""
+    for panel in missing_truth(pool):
+        pre, dst = C.VARIANT_PANELS[panel]["prefix"], f"{out}/truth_{panel}.tsv.gz"
+        run(C.PYTHON, C.TRUTH, "--ancestry", f"{out}/ancestry.tsv", "--shares", f"{out}/shares.tsv",
+            "--var-pa", f"{pre}.var_pa.npz", "--var-called", f"{pre}.var_called.npz", "--var-meta", f"{pre}.meta.npz",
+            "--out", f"{dst}.tmp.gz")
+        os.replace(f"{dst}.tmp.gz", dst)
+
+
 if __name__ == "__main__":
-    main(sys.argv[1])
+    if "--truth" in sys.argv[2:]:
+        pool = all_pools()[sys.argv[1]]
+        assert os.path.exists(f"{C.POOLS}/{pool.id}/DONE"), f"{pool.id}: no finished pool to add truth to"
+        truth(pool, f"{C.POOLS}/{pool.id}")
+    else:
+        main(sys.argv[1])

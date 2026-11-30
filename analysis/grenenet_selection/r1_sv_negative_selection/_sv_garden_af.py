@@ -3,7 +3,7 @@
 
 ONE data source, no recomputation: kMate's per-pool allele frequencies as stored in
 `common/results/pool_matrices/pool_gen9_{nonsnp,snp}_af.npy` -- "gen 9" = each plot's LAST sampled
-generation (352 pools, all 31 gardens) -- and the founding frequency p0 = mean of the 8 seed-mix kMate
+generation (346 pools, all 30 gardens; site 33 excluded, lib.EXCLUDED_SITES) -- and the founding frequency p0 = mean of the 8 seed-mix kMate
 runs (`af_store/p0_{nonsnp,snp}.npy`). A garden's frequency of a variant = mean over its plots of the
 pool frequency (plots equal-weighted; NaN pools dropped).
 
@@ -14,21 +14,30 @@ Filters as everywhere: called in >= 90% of the 231 founders, >= 2 carriers. Labe
 context (first match wins), origin (shared / cold-specific / warm-specific / other), carrier count n,
 mean carrier-origin bio1 (b1).
 
-GARDEN_STAT=s: the same table with, in cols 1..31, the per-generation selection coefficient instead of the
+GARDEN_STAT=s: the same table with, in cols 1..30, the per-generation selection coefficient instead of the
 frequency -- per plot s = [logit(p_T) - logit(p_0)] / T (T = the plot's last sampled generation, clip 1e-3),
 averaged over a garden's plots; col 0 stays p0. Written to garden_s_event.npz (garden_af_event.npz untouched).
 GARDEN_STAT=slope: s as the SLOPE ACROSS GENERATIONS -- per plot, OLS slope of logit allele frequency on
 generation (t = 0 seed mix + every sampled generation 1-3, `pool_gen{1,2,3}_*`), averaged over a garden's
 plots. Written to garden_sslope_event.npz.
+GARDEN_STAT=gen: per SV event, its frequency in every plot pool of generations 1-3 (the same pool matrices and event
+summing as the gen-9 table; each plot's last generation checked equal to its gen-9 pool) and p0, for trajectory plots.
+Written to garden_afgen_event.npz (events only; p0 [events], af_gen{g} [pools x events], site_gen{g}, plot_gen{g},
+cat_row, sites, bio1). Garden means are left to the reader.
 GARDEN_STAT=gslope (the one to use): the same slope at the GARDEN level -- per generation the garden's frequency is the
 mean over its plots, THEN logit and OLS slope on generation. Plot-level frequencies are noisy and often exactly 0, and
 the logit of those dominates a plot-then-average estimate. Written to garden_sgslope_event.npz.
 
 Env: kmate. Writes results/sv_adaptive/garden_af_event.npz
-  p [variants x 32]  col 0 = p0, cols 1..31 = gardens (sites sorted by bio1 as in `sites`)
-  kind, ctx, n, nc, nw, b1, origin, seq_class, cat_row (catalog row for events, -1 otherwise)
+  p [variants x (1 + gardens)]  col 0 = p0, cols 1..30 = gardens (sites sorted by bio1 as in `sites`)
+  kind, ctx, n, nc, nw, b1, origin, cat_row (catalog row for events, -1 otherwise)
   sites, bio1, zone
-and sv_event_catalog_p_poolaf.npy: the same [catalog rows x 32] for every passing event (NaN otherwise).
+and sv_event_catalog_p_poolaf.npy: the same [catalog rows x (1 + gardens)] for every passing event (NaN otherwise).
+MINOR-ALLELE fields (the frequency-based view, from the panel genotypes; insertions and deletions can be pooled):
+  k            founders called (for an event: called at any of its alleles)
+  minor_nonref True if the non-Col-0 allele is the minor one (frequency <= 0.5 among called founders), else Col-0's
+  mn, nc_m, nw_m, b1m, origin_m   carrier count, cold / warm carriers, mean carrier-origin bio1 and origin class of
+               the MINOR allele; its frequency is p where minor_nonref, else 1 - p
 """
 import os, sys, importlib.util
 import numpy as np, pandas as pd, scipy.sparse as sp
@@ -38,13 +47,14 @@ _H = os.path.dirname(os.path.abspath(__file__))
 _s = importlib.util.spec_from_file_location("sfsctx", os.path.join(_H, "_sv_sfs_context.py"))
 sc = importlib.util.module_from_spec(_s); _s.loader.exec_module(sc)
 
-OUT = f"{lib.GEA}/r1_sv_negative_selection/results/sv_adaptive"
-ST = lib.AF_STORE; PM = f"{lib.GEA}/common/results/pool_matrices"
+OUT = lib.SV_ADAPTIVE           # the panel version's SV layer (KMATE_PANEL; arch3: results/sv_adaptive)
+ST = lib.AF_STORE; PM = lib.POOL_MATRICES
 N, CALL_MIN, MIN_CAR, SV_BP, KEEP, SEED = 231, 0.9, 2, 50, 0.10, 0
 CTXI = {c: i for i, c in enumerate(sc.CTX)}
-STAT = os.environ.get("GARDEN_STAT", "af")          # "af" (default) | "s": endpoint s | "slope": s as the slope across generations
+STAT = os.environ.get("GARDEN_STAT", "af")          # "af" (default) | "s": endpoint s | "slope": s as the slope across generations | "gen": per-generation frequencies (events only)
 NO_T0 = STAT == "gslope_no0"                        # gslope without the seed-mix point: p0 enters nowhere; needs >= 2 sampled generations
 if NO_T0: STAT = "gslope"
+NPC = 5                                             # kinship principal components summarised per variant (carrier ancestry)
 EPS_S = 1e-3                                        # frequency clip before the logit
 UNIT = os.environ.get("SV_UNIT", "event")           # "event" (Truvari-collapsed, default) | "allele": every SV record on its own
 
@@ -126,21 +136,72 @@ def main():
     rng = np.random.default_rng(SEED)
     FO = pd.read_csv(f"{OUT}/sv_origin_partition_founders.csv", dtype={"founder": str})
     GC = (FO.group == "cold").to_numpy(); GW = (FO.group == "warm").to_numpy(); B1 = FO.bio1.to_numpy()
+    # founder ANCESTRY: the top NPC principal components of the kinship matrix the burden models use
+    # (burden/results/kinship.csv from burden/founder_snps.py, which asserts it equals the legacy onestage_all/kinship.csv
+    # for arch3; `relmatLmer(relmat = list(kin = K))`), each scaled by sqrt(eigenvalue), sign fixed so the
+    # largest loading is positive. A variant's carrier ancestry = the mean PC scores of the founders carrying its minor allele.
+    KIN = pd.read_csv(f"{lib.BURDEN_RESULTS}/kinship.csv", index_col=0, dtype={"founder": str})
+    KIN.index = KIN.index.astype(str); KIN.columns = KIN.columns.astype(str); KIN = KIN.loc[FO.founder, FO.founder].to_numpy(np.float64)
+    assert np.allclose(KIN, KIN.T), "kinship matrix not symmetric"
+    ev_k, vec_k = np.linalg.eigh(KIN); o_k = np.argsort(ev_k)[::-1][:NPC]
+    PCS = vec_k[:, o_k] * np.sqrt(np.maximum(ev_k[o_k], 0)); PCS *= np.sign(PCS[np.abs(PCS).argmax(0), np.arange(NPC)])
+    print(f"kinship PCs: top {NPC} explain {100 * ev_k[o_k].sum() / ev_k[ev_k > 0].sum():.1f}% of the kinship variance "
+          f"({', '.join(f'{100 * e / ev_k[ev_k > 0].sum():.1f}' for e in ev_k[o_k])}%)", flush=True)
     meta_n = pd.read_csv(f"{PM}/pool_gen9_nonsnp.meta.csv"); meta_s = pd.read_csv(f"{PM}/pool_gen9_snp.meta.csv")
     assert meta_n.pool.tolist() == meta_s.pool.tolist(), "non-SNP and SNP pool matrices differ in pool order"
     site_bio1 = meta_n.groupby("site").bio1.first().sort_values(); sites = site_bio1.index.to_numpy(); bio1 = site_bio1.to_numpy()
+    assert not set(sites.tolist()) & lib.EXCLUDED_SITES, "pool matrices hold an excluded site (lib.EXCLUDED_SITES): rebuild them"
     zone = pd.qcut(bio1, 3, labels=["cold", "mid", "hot"]).astype(str).to_numpy()
     sop = meta_n.site.to_numpy(); gen = meta_n.generation.to_numpy(np.float64)
     print(f"gen-9 pools: {len(meta_n)} over {len(sites)} gardens (each plot at its last sampled generation)", flush=True)
     F_n = f"{PM}/pool_gen9_nonsnp_af.npy"; F_s = f"{PM}/pool_gen9_snp_af.npy"
     p0n = np.load(f"{ST}/p0_nonsnp.npy").astype(np.float64); p0s = np.load(f"{ST}/p0_snp.npy").astype(np.float64)
-    F = {k: [] for k in ("kind", "ctx", "n", "nc", "nw", "b1", "origin", "seq_class", "cat_row", "p")}
+    F = {k: [] for k in ("kind", "ctx", "n", "nc", "nw", "b1", "origin", "cat_row", "p",
+                         "k", "minor_nonref", "mn", "nc_m", "nw_m", "b1m", "origin_m", "pcm")}
 
-    def put(kind, ctx, n, nc, nw, b1, origin, seq_class, cat_row, p):
+    def minor_stats(P, Q):
+        """P, Q: founders x variants carried / called (0/1). The minor allele's carriers and their summaries."""
+        P = sp.csc_matrix(P, dtype=np.float64); Q = sp.csc_matrix(Q, dtype=np.float64)
+        c = np.asarray(P.sum(0)).ravel(); k = np.asarray(Q.sum(0)).ravel()
+        assert (P - Q).max() <= 0, "a founder carries an allele where it is not called"
+        mnr = c <= k / 2
+        A = (P @ sp.diags(mnr.astype(np.float64)) + (Q - P) @ sp.diags((~mnr).astype(np.float64))).tocsc()
+        m = np.asarray(A.sum(0)).ravel()
+        ncm = np.asarray(A[GC].sum(0)).ravel(); nwm = np.asarray(A[GW].sum(0)).ravel()
+        b1m = np.asarray(A.T @ B1).ravel() / np.maximum(m, 1)
+        pcm = np.asarray(A.T @ PCS) / np.maximum(m, 1)[:, None]                    # carrier ancestry: mean kinship PCs
+        org = np.where((ncm > 0) & (nwm > 0), "shared", np.where((ncm >= 2) & (nwm == 0), "cold-specific",
+                       np.where((nwm >= 2) & (ncm == 0), "warm-specific", "other")))
+        return dict(c=c, k=k, minor_nonref=mnr, mn=m, nc_m=ncm, nw_m=nwm, b1m=b1m, origin_m=org, pcm=pcm)
+
+    def nonsnp_PQ(rows):
+        """carried / called (founders x len(rows)) for af_store non-SNP index rows, from the panel matrices."""
+        rows = np.asarray(rows); srt = np.argsort(rows, kind="stable"); rs = rows[srt]
+        idx = np.load(f"{ST}/index_nonsnp.npz"); chs = idx["chrom"].astype("U5"); off = 0; Pl, Ql, order = [], [], []
+        for C in lib.CHROMS:
+            nC = int((chs == C).sum()); r = rs[(rs >= off) & (rs < off + nC)]
+            if r.size:
+                base = lib.var_pa_prefix(C)
+                meta = np.load(f"{base}.meta.npz", allow_pickle=True)
+                rl = meta["ref_len"].astype(np.int64); al = meta["alt_len"].astype(np.int64)
+                nons = np.where(~((rl == 1) & (al == 1)))[0]; assert nons.size == nC
+                cols = nons[r - off]
+                Pl.append((sp.load_npz(f"{base}.var_pa.npz").tocsc()[:, cols] > 0))
+                Ql.append((sp.load_npz(f"{base}.var_called.npz").tocsc()[:, cols] > 0)); order.append(r)
+            off += nC
+        o = np.concatenate(order); assert np.array_equal(o, rs)
+        inv = np.empty_like(srt); inv[srt] = np.arange(srt.size)                  # back to the caller's order
+        return sp.hstack(Pl).tocsc()[:, inv], sp.hstack(Ql).tocsc()[:, inv]
+
+    def put(kind, ctx, n, nc, nw, b1, origin, cat_row, p, ms):
+        for key in ("k", "minor_nonref", "mn", "nc_m", "nw_m", "b1m", "origin_m"):
+            v = ms[key]
+            F[key].append(np.asarray(v).astype({"k": np.int16, "minor_nonref": bool, "mn": np.int16, "nc_m": np.int16,
+                                                 "nw_m": np.int16, "b1m": np.float32, "origin_m": "U24"}[key]))
         F["kind"].append(np.full(n.size, kind)); F["ctx"].append(ctx.astype(np.int8)); F["n"].append(n.astype(np.int16))
         F["nc"].append(nc.astype(np.int16)); F["nw"].append(nw.astype(np.int16)); F["b1"].append(b1.astype(np.float32))
-        F["origin"].append(np.asarray(origin).astype("U24")); F["seq_class"].append(np.asarray(seq_class).astype("U24"))   # fixed-width: no pickle, readable by any numpy
-        F["cat_row"].append(cat_row.astype(np.int64)); F["p"].append(p.astype(np.float32))
+        F["origin"].append(np.asarray(origin).astype("U24"))         # fixed-width: no pickle, readable by any numpy
+        F["cat_row"].append(cat_row.astype(np.int64)); F["p"].append(p.astype(np.float32)); F["pcm"].append(np.asarray(ms["pcm"], np.float32))
 
     # ---- SV events (catalog order == event-unit order; verified on n_carriers / n_called) ----
     D = pd.read_csv(f"{OUT}/sv_event_catalog.csv"); EU = np.load(f"{OUT}/nonsnp_event_units.npz")
@@ -152,7 +213,7 @@ def main():
         # every SV record (|dlen| > 50) as its own variant: own carriers >= 2, own call rate >= 90%, own context / origin
         idx_n = np.load(f"{ST}/index_nonsnp.npz"); ch_n = idx_n["chrom"].astype("U5"); IVa = sc.layers(); AL = []; offn = 0
         for C in lib.CHROMS:
-            base = f"{lib.PROJ}/panel/arch3/{C.lower()}/var_pa_231_arch3_{C.lower()}"
+            base = lib.var_pa_prefix(C)
             meta = np.load(f"{base}.meta.npz", allow_pickle=True)
             pos = meta["pos"].astype(np.int64); rl = meta["ref_len"].astype(np.int64); al = meta["alt_len"].astype(np.int64)
             nons = np.where(~((rl == 1) & (al == 1)))[0]; nC = int((ch_n == C).sum()); assert nons.size == nC
@@ -163,7 +224,7 @@ def main():
             nc_ = np.asarray(P[GC].sum(0)).ravel(); nw_ = np.asarray(P[GW].sum(0)).ravel()
             AL.append(dict(row=offn + sel[ok], kind=np.where(al[cols] > rl[cols], "ins", "del"), n=c[ok], nc=nc_, nw=nw_,
                            b1=np.asarray(P.astype(np.float64).T @ B1).ravel() / c[ok],
-                           ctx=sc.context(IVa, np.full(cols.size, C, dtype=object), pos[cols], pos[cols] + np.maximum(rl[cols] - 1, 0))))
+                           ctx=sc.locate(IVa, np.full(cols.size, C, dtype=object), pos[cols], rl[cols], al[cols], meta["ref"][cols], meta["alt"][cols])))
             offn += nC
         AL = {k_: np.concatenate([a[k_] for a in AL]) for k_ in AL[0]}
         mem = [np.array([r]) for r in AL["row"]]; need = np.unique(AL["row"])
@@ -188,12 +249,28 @@ def main():
     ev_pool = events_of(XN)
     ev_p0 = np.minimum(M @ p0n[need], 1.0)
     GENS = (1, 2, 3); XNG = {}
-    if STAT in ("slope", "gslope"):                                               # per-generation pool frequencies
+    if STAT in ("slope", "gslope", "gen"):                                        # per-generation pool frequencies
         metas = {g: pd.read_csv(f"{PM}/pool_gen{g}_nonsnp.meta.csv") for g in GENS}
         for g in GENS:
             assert metas[g].pool.tolist() == pd.read_csv(f"{PM}/pool_gen{g}_snp.meta.csv").pool.tolist()
+            assert not set(metas[g].site.astype(int).tolist()) & lib.EXCLUDED_SITES, f"pool_gen{g} holds an excluded site (lib.EXCLUDED_SITES): rebuild it"
             XNG[g] = pick_cols(f"{PM}/pool_gen{g}_nonsnp_af.npy", allrows); print(f"  gen {g}: {len(metas[g])} pools", flush=True)
-        if STAT == "gslope":
+        if STAT == "gen":
+            # GARDEN_STAT=gen: per SV event, its frequency in every PLOT POOL of generations 1-3 (the pool matrices'
+            # flower-weighted site x plot pools, event = capped sum of member alleles, exactly as for the gen-9 table),
+            # plus p0. Gardens are averaged by the reader. Check: each plot's last sampled generation reproduces the gen-9
+            # pools that garden_af_event.npz is built from. Events only; nothing else is written.
+            EVG = {g: events_of(XNG[g]) for g in GENS}
+            for i9, (pl, g9) in enumerate(zip(meta_n.pool, meta_n.generation)):
+                jg = metas[int(g9)].pool.tolist().index(pl)
+                assert np.allclose(ev_pool[i9], EVG[int(g9)][jg], equal_nan=True), f"pool {pl}: gen-{g9} and gen-9 event frequencies differ"
+            print("check: every plot's last sampled generation equals its gen-9 pool (the garden_af_event.npz source)", flush=True)
+            out = dict(p0=ev_p0.astype(np.float32), cat_row=rows_pass, sites=sites, bio1=bio1, gens=np.array(GENS))
+            for g in GENS:
+                out[f"af_gen{g}"] = EVG[g].astype(np.float32)                       # pools x events
+                out[f"site_gen{g}"] = metas[g]["site"].to_numpy(); out[f"plot_gen{g}"] = metas[g]["plot"].to_numpy()
+            GENOUT = out; P_ev = np.c_[ev_p0, np.full((ev_p0.size, len(sites)), np.nan)]   # SV pools kept; SNP pools added below
+        elif STAT == "gslope":
             P_ev = np.c_[ev_p0, garden_slopes({g: events_of(XNG[g]) for g in GENS}, metas, ev_p0, sites, use_t0=not NO_T0)]
         else:
             S_, sop_pl = slopes({g: events_of(XNG[g]) for g in GENS}, metas, ev_p0)
@@ -203,34 +280,48 @@ def main():
     if UNIT == "allele":
         org = np.where((AL["nc"] > 0) & (AL["nw"] > 0), "shared", np.where((AL["nc"] >= 2) & (AL["nw"] == 0), "cold-specific",
                        np.where((AL["nw"] >= 2) & (AL["nc"] == 0), "warm-specific", "other")))
-        put(AL["kind"], AL["ctx"], AL["n"], AL["nc"], AL["nw"], AL["b1"], org, np.full(AL["n"].size, ""), np.full(AL["n"].size, -1), P_ev)
+        Pr, Qr = nonsnp_PQ(np.sort(AL["row"])); assert np.array_equal(np.sort(AL["row"]), AL["row"])
+        put(AL["kind"], AL["ctx"], AL["n"], AL["nc"], AL["nw"], AL["b1"], org, np.full(AL["n"].size, -1), P_ev, minor_stats(Pr, Qr))
     else:
         d = D.iloc[rows_pass]
+        Pr, Qr = nonsnp_PQ(need)                                              # founders x member rows
+        Pe = ((Pr.astype(np.float64) @ M.T) > 0).astype(np.float64); Qe = ((Qr.astype(np.float64) @ M.T) > 0).astype(np.float64)
+        ms = minor_stats(Pe, Qe)
+        assert np.array_equal(ms["c"].astype(int), d.n_carriers.to_numpy()) and np.array_equal(ms["k"].astype(int), d.n_called.to_numpy()), \
+            "event carriers from the panel differ from the catalog"
         put(d.kind.to_numpy(), d.context.map(CTXI).to_numpy(), d.n_carriers.to_numpy(), d.n_cold.to_numpy(), d.n_warm.to_numpy(),
-            d.carrier_bio1.to_numpy(), d.origin.to_numpy(), d.seq_class.fillna("").to_numpy(), rows_pass, P_ev)
-        PC = np.full((len(D), 32), np.nan, np.float32); PC[rows_pass] = P_ev
+            d.carrier_bio1.to_numpy(), d.origin.to_numpy(), rows_pass, P_ev, ms)
+        PC = np.full((len(D), P_ev.shape[1]), np.nan, np.float32); PC[rows_pass] = P_ev
     if STAT == "af" and UNIT == "event":
         np.save(f"{OUT}/sv_event_catalog_p_poolaf.npy", PC)
     print(f"[events] {rows_pass.size:,} passing events from {need.size:,} allele rows; p0 NaN {np.isnan(ev_p0).sum()}, garden NaN share {np.isnan(P_ev[:, 1:]).mean():.4f}", flush=True)
 
     IV = sc.layers()
-    ictx = sc.context(IV, EU["chrom"][iu].astype(object), EU["pos"][iu].astype(np.int64), EU["pos"][iu].astype(np.int64))
+    _ix = np.load(f"{ST}/index_nonsnp.npz")             # short indels by their REF span (`lib.locate`), not one point
+    assert (_ix["pos"][irow] == EU["pos"][iu]).all()
+    import _sv_purging_annotate as _pa                        # alleles of af_store non-SNP rows (long replacements need flanks)
+    _r, _a = _pa.alleles(irow)
+    ictx = lib.location_index(EU["chrom"][iu].astype(object), _ix["pos"][irow], _ix["ref_len"][irow], _ix["alt_len"][irow], _r, _a, IV=IV)
     Xi = XN[:, [pos_in[r] for r in irow]]; del XN
     nc, nw, n = EU["nc"][iu], EU["nw"][iu], EU["n"][iu]
     origin = np.where((nc > 0) & (nw > 0), "shared", np.where((nc >= 2) & (nw == 0), "cold-specific", np.where((nw >= 2) & (nc == 0), "warm-specific", "other")))
-    if STAT == "gslope":
+    if STAT == "gen":
+        Pi = np.c_[p0n[irow], np.full((irow.size, len(sites)), np.nan)]; del XNG     # indels are not part of the per-generation file
+    elif STAT == "gslope":
         icol = [pos_in[r] for r in irow]; Pi = np.c_[p0n[irow], garden_slopes({g: XNG[g][:, icol] for g in GENS}, metas, p0n[irow], sites, use_t0=not NO_T0)]; del XNG
     elif STAT == "slope":
         icol = [pos_in[r] for r in irow]; S_, _ = slopes({g: XNG[g][:, icol] for g in GENS}, metas, p0n[irow]); Pi = np.c_[p0n[irow], site_means(S_, sop_pl, sites)]; del XNG
     else:
         Pi = np.c_[p0n[irow], site_means(to_stat(Xi, p0n[irow], gen), sop, sites)]
-    put(np.full(iu.size, "indel"), ictx, n, nc, nw, EU["b1"][iu], origin, np.full(iu.size, ""), np.full(iu.size, -1), Pi)
+    Pr, Qr = nonsnp_PQ(irow); msi = minor_stats(Pr, Qr)
+    assert np.array_equal(msi["c"].astype(int), n.astype(int)), "indel carriers from the panel differ from the event units"
+    put(np.full(iu.size, "indel"), ictx, n, nc, nw, EU["b1"][iu], origin, np.full(iu.size, -1), Pi, msi)
     print(f"[indels] {iu.size:,} records (10% of passing)", flush=True)
 
     # ---- SNPs: per chromosome, af_store SNP rows == panel SNP columns in order (asserted in lib) ----
     idx_s = np.load(f"{ST}/index_snp.npz"); ch_s = idx_s["chrom"].astype("U5"); off = 0; SN = []
     for C in lib.CHROMS:
-        base = f"{lib.PROJ}/panel/arch3/{C.lower()}/var_pa_231_arch3_{C.lower()}"
+        base = lib.var_pa_prefix(C)
         meta = np.load(f"{base}.meta.npz", allow_pickle=True)
         pos = meta["pos"].astype(np.int64); rl = meta["ref_len"].astype(np.int64); al = meta["alt_len"].astype(np.int64)
         cols = np.where((rl == 1) & (al == 1))[0]; nC = int((ch_s == C).sum()); assert cols.size == nC
@@ -239,22 +330,36 @@ def main():
         P = (vp[:, cols[sub]] > 0).tocsc(); Q = (vc[:, cols[sub]] > 0).tocsc()
         c = np.asarray(P.sum(0)).ravel(); k = np.asarray(Q.sum(0)).ravel()
         ok = np.where((k >= CALL_MIN * N) & (c >= MIN_CAR) & (c <= N - MIN_CAR))[0]
-        P = P[:, ok]; sub = sub[ok]; c = c[ok]
+        P = P[:, ok]; sub = sub[ok]; c = c[ok]; mss = minor_stats(P, Q[:, ok])
         nc = np.asarray(P[GC].sum(0)).ravel(); nw = np.asarray(P[GW].sum(0)).ravel()
         b1 = np.asarray(P.astype(np.float64).T @ B1).ravel() / np.maximum(c, 1)
         ctx = sc.context(IV, np.full(sub.size, C, dtype=object), pos[cols[sub]], pos[cols[sub]])
         srow = off + sub
         origin = np.where((nc > 0) & (nw > 0), "shared", np.where((nc >= 2) & (nw == 0), "cold-specific", np.where((nw >= 2) & (nc == 0), "warm-specific", "other")))
-        SN.append((srow, ctx, c, nc, nw, b1, origin)); print(f"[{C}] SNPs {sub.size:,} (10% of passing)", flush=True); off += nC
-    srow = np.concatenate([t[0] for t in SN]); XS = pick_cols(F_s, srow) if STAT not in ("slope", "gslope") else None; print(f"  SNP matrix: {srow.size:,} columns kept", flush=True)
+        SN.append((srow, ctx, c, nc, nw, b1, origin, mss)); print(f"[{C}] SNPs {sub.size:,} (10% of passing)", flush=True); off += nC
+    srow = np.concatenate([t[0] for t in SN]); XS = pick_cols(F_s, srow) if STAT not in ("slope", "gslope", "gen") else None; print(f"  SNP matrix: {srow.size:,} columns kept", flush=True)
     cat = lambda i: np.concatenate([t[i] for t in SN])
-    if STAT == "gslope":
+    if STAT == "gen":
+        # the same 10% SNP sample as garden_af_event.npz, its plot pools per generation (float16: these are only the matched-SNP
+        # baseline of the trajectory figures; the gen_matrices raw layer is float16 too)
+        for g in GENS:
+            assert metas[g].pool.tolist() == pd.read_csv(f"{PM}/pool_gen{g}_snp.meta.csv").pool.tolist()
+            GENOUT[f"snp_af_gen{g}"] = pick_cols(f"{PM}/pool_gen{g}_snp_af.npy", srow).astype(np.float16); print(f"  SNP gen {g} pools read", flush=True)
+        msS = {key: np.concatenate([t[7][key] for t in SN]) for key in SN[0][7]}
+        GENOUT.update(snp_row=srow, snp_p0=p0s[srow].astype(np.float32), snp_minor_nonref=msS["minor_nonref"], snp_mn=msS["mn"].astype(np.int16),
+                      snp_b1m=msS["b1m"].astype(np.float32), snp_pcm=msS["pcm"].astype(np.float32), snp_ctx=cat(1).astype(np.int8))
+        np.savez_compressed(f"{OUT}/garden_afgen_event.npz", **GENOUT)
+        print(f"[wrote] {OUT}/garden_afgen_event.npz: SV events {GENOUT['p0'].size:,}, SNPs {srow.size:,}; pools per generation "
+              f"{[GENOUT[f'af_gen{g}'].shape[0] for g in GENS]}", flush=True)
+        return
+    elif STAT == "gslope":
         del XS; Ps = np.c_[p0s[srow], garden_slopes({g: pick_cols(f"{PM}/pool_gen{g}_snp_af.npy", srow) for g in GENS}, metas, p0s[srow], sites, use_t0=not NO_T0)]
     elif STAT == "slope":
         del XS; S_, _ = slopes({g: pick_cols(f"{PM}/pool_gen{g}_snp_af.npy", srow) for g in GENS}, metas, p0s[srow]); Ps = np.c_[p0s[srow], site_means(S_, sop_pl, sites)]
     else:
         Ps = np.c_[p0s[srow], site_means(to_stat(XS, p0s[srow], gen), sop, sites)]
-    put(np.full(srow.size, "snp"), cat(1), cat(2), cat(3), cat(4), cat(5), cat(6), np.full(srow.size, ""), np.full(srow.size, -1), Ps)
+    msS = {key: np.concatenate([t[7][key] for t in SN]) for key in SN[0][7]}
+    put(np.full(srow.size, "snp"), cat(1), cat(2), cat(3), cat(4), cat(5), cat(6), np.full(srow.size, -1), Ps, msS)
 
     S = {k: np.concatenate(v) for k, v in F.items()}
     S["kind"] = S["kind"].astype("U8")

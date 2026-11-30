@@ -31,8 +31,9 @@ import scipy.sparse as sp
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import lib
 
-OUT = f"{lib.GEA}/r1_sv_negative_selection/results/sv_adaptive"
+OUT = lib.SV_ADAPTIVE           # the panel version's SV layer (KMATE_PANEL; arch3: results/sv_adaptive)
 KEY = "/global/scratch/users/tbellg/gea_grene-net/key_files"
+LONGREAD = f"{lib.GEA}/r3_persite_gwas/results/sv_snp_ld_v2/longread_founders_78.txt"   # = cactus_78 VCF samples
 SV_BP, NDRAW, SEED = 50, 200, 0
 GROUPS = ["cold", "temperate", "warm"]
 KS = (1, 2, 3)
@@ -80,16 +81,23 @@ def called_null(n, cg, rng):
 
 def main():
     rng = np.random.default_rng(SEED)
-    meta0 = np.load(f"{lib.PROJ}/panel/arch3/chr1/var_pa_231_arch3_chr1.meta.npz", allow_pickle=True)
+    meta0 = np.load(f"{lib.var_pa_prefix('chr1')}.meta.npz", allow_pickle=True)
     founders = meta0["founders"].astype("U6")
     eco = pd.read_csv(f"{KEY}/1001g_regmap_grenet_ecotype_info_corrected_bioclim_2024May16.csv")
     eco["ecotypeid"] = eco.ecotypeid.astype(str); em = eco.set_index("ecotypeid")
     bio1 = np.array([float(em.loc[f, "bio1"]) for f in founders])
     grp = pd.qcut(bio1, 3, labels=GROUPS).astype(str)
-    half = pd.read_csv(f"{OUT}/founder_sv_content.csv", dtype={"founder": str}).set_index("founder")
-    F = pd.DataFrame(dict(founder=founders, bio1=bio1, group=grp,
-                          is_cactus=half.loc[founders, "is_cactus"].astype(bool).to_numpy()))
+    # is_cactus = the founder's genotypes come from its own long-read assembly: the 78 samples of the cactus VCF
+    # (2026-10-16). Was copied from founder_sv_content.csv, an orphan table (no script writes it) that also flags 5772
+    # (Set-1) and 9947 (Ped-0), whose assemblies were excluded from the panel (data/flag_list.tsv) and which are
+    # PanGenie-genotyped from short reads.
+    lr = set(open(LONGREAD).read().split())
+    assert len(lr) == 78 and lr <= set(founders), "long-read founder list"
+    F = pd.DataFrame(dict(founder=founders, bio1=bio1, group=grp, is_cactus=np.isin(founders, sorted(lr))))
+    os.makedirs(OUT, exist_ok=True)
     F.to_csv(f"{OUT}/sv_origin_partition_founders.csv", index=False)
+    if "--founders-only" in sys.argv:          # rebuild the master founder table only, leave the variant partition as is
+        print(f"wrote sv_origin_partition_founders.csv: {len(F)} founders, {int(F.is_cactus.sum())} long-read"); return
     edges = np.quantile(bio1, [1 / 3, 2 / 3])
     print(f"[1] {len(founders)} founders -> tertiles by origin bio1: cold <= {edges[0]:.2f}, warm >= {edges[1]:.2f} C; "
           f"sizes {F.group.value_counts().to_dict()}; cactus share {F.groupby('group').is_cactus.mean().round(3).to_dict()}")
@@ -105,7 +113,7 @@ def main():
     EM = np.load(f"{OUT}/arch3_event_map.npz")
     print("[2] per-chromosome events, carrier counts per group, called-founder null")
     for ch in lib.CHROMS:
-        cl = ch.lower(); base = f"{lib.PROJ}/panel/arch3/{cl}/var_pa_231_arch3_{cl}"
+        cl = ch.lower(); base = lib.var_pa_prefix(ch)
         meta = np.load(f"{base}.meta.npz", allow_pickle=True)
         assert np.array_equal(meta["founders"].astype("U6"), founders), f"{ch}: founder order differs"
         rl = meta["ref_len"].astype(np.int64); al = meta["alt_len"].astype(np.int64); pos = meta["pos"].astype(np.int64)

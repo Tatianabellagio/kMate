@@ -17,8 +17,8 @@
 # and produced the symbolic INFO/ID annotation + biallelic catalog. Built once;
 # we reuse those files here so this script is just the cactus-side conversion.
 #
-# Why no transfer_id (cf. panel/arch3/chr1/jobA3): production cactus_78 came from a
-# different source (cactus_pang69_1001g) than the 135-asm annotated catalog,
+# Why no transfer_id (cf. panel/arch3/chr1/jobA3): production cactus_78 is a sample subset of the
+# same 135-assembly graph VCF (panel/graph/subset_longread_founders.sh) but carries no INFO/ID,
 # so transfer_id was needed to propagate INFO/ID. Here we subset the 135-asm
 # annotated VCF DIRECTLY -- INFO/ID is already present.
 #

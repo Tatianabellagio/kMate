@@ -33,7 +33,8 @@ def main():
     rng = np.random.default_rng(0)
     # ---------- 1. load null
     E0 = pd.read_csv(f"{G}/sv_event_catalog.csv"); P0 = np.load(f"{G}/sv_event_catalog_p.npy")
-    ok = ((E0.n_carriers >= 2) & (E0.n_called >= CALL_MIN * 231)).to_numpy(); E = E0[ok].reset_index(drop=True); PE = P0[ok].astype(float)
+    E0["cls5"] = E0.key.map(pd.read_csv(f"{G}/sv_event_gcargo.csv", usecols=["key", "cls5"]).set_index("key").cls5)
+    ok = ((np.minimum(E0.n_carriers, E0.n_called - E0.n_carriers) >= 2) & (E0.n_called >= CALL_MIN * 231)).to_numpy(); E = E0[ok].reset_index(drop=True); PE = P0[ok].astype(float)
     GS = np.load(f"{G}/grenenet_sfs_event{CRTAG}.npz", allow_pickle=True); PV = GS["p"]; KD = GS["kind"]; CX = GS["ctx"]
     BQ = np.quantile(GS["b1"][KD == "snp"], [0.2, 0.4, 0.6, 0.8])
     CELL = np.digitize(GS["n"], CB) * 10 + np.digitize(GS["b1"], BQ); SH = (GS["nc"] > 0) & (GS["nw"] > 0)
@@ -47,10 +48,9 @@ def main():
         return (np.log(Ls[1:] / Ls[0]) - np.log(Ln[1:] / Ln[0])).mean()
     C = E[(E.context == "CDS") & (E.origin == "shared")]
     CI_, CD_ = C[C.kind == "ins"], C[C.kind == "del"]
-    classes = [("all CDS insertions", CI_.index), ("TE-derived", CI_.index[CI_.seq_class == "te_derived"]),
-               ("other duplication", CI_.index[CI_.seq_class.isin(["dispersed_dup", "local_dup"])]),
-               ("gene duplicate", CI_.index[CI_.seq_class == "gene_dup"]), ("novel", CI_.index[CI_.seq_class == "novel"]),
-               ("all CDS deletions", CD_.index)]
+    classes = [("all CDS insertions", CI_.index)] + \
+              [(g, CI_.index[CI_.cls5 == g]) for g in ("TE", "partial TE", "carries a gene", "simple repeat", "nothing identified")] + \
+              [("all CDS deletions", CD_.index)]
     rows = []
     for lab, idx in classes:
         idx = np.asarray(idx); cells = cellE[idx]; kp = np.isin(cells, cn.index); idx, cells = idx[kp], cells[kp]

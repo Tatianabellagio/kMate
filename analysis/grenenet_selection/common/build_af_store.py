@@ -42,14 +42,21 @@ SUBCOMMANDS:
                                 (skips any sample whose 4 vectors already exist)
 """
 from __future__ import annotations
-import argparse, glob, json, os
+import argparse, glob, json, os, sys
 import numpy as np
 import pandas as pd
 
-PROJ = "/global/scratch/users/tbellg/kmate"
-# Repointed 2026-07-07 to the full-panel-Kf_w + haploblock (--unit chrom) rerun.
-OUT = f"{PROJ}/analysis/grenenet_selection/common/rerun_kfw_hb/evolved"
-N_FULL_EXPECTED = 8_489_646   # segregating-only arch3 panel (sanity guard)
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import lib                    # KMATE_PANEL picks the panel version
+
+# Repointed 2026-07-07 to the full-panel-Kf_w + haploblock (--unit chrom) rerun; now lib.OUT, the panel version's
+# kMate evolved run (arch3: common/rerun_kfw_hb/evolved, arch3v2: common/rerun_arch3v2/evolved).
+OUT = lib.OUT
+
+
+def n_full_expected() -> int:
+    """Records of the panel version (sanity guard): sum of len(pos) of its Chr1-5 meta files (arch3: 8,489,646)."""
+    return int(sum(np.load(f"{lib.var_pa_prefix(c)}.meta.npz", allow_pickle=True)["pos"].size for c in lib.CHROMS))
 SUBDIRS = ("af_nonsnp", "af_snp", "nc_nonsnp", "nc_snp")
 AF_SCALE = 10000        # alt_freq stored as uint16 round(af * AF_SCALE)
 AF_NAN = 65535          # uint16 sentinel for NaN/missing AF (valid range 0..10000)
@@ -80,6 +87,11 @@ def list_samples(base: str) -> list[str]:
 
 def cmd_init(args):
     base, d = args.base, args.out_dir
+    lib.check_version_dir(d, "--out-dir"); lib.check_version_dir(os.path.dirname(base.rstrip("/")), "--base kMate run")
+    if os.path.exists(f"{d}/meta.json") and not args.force:
+        raise SystemExit(f"{d}/meta.json exists: init would rewrite a built store's index (pass --force to do so)")
+    if args.force and any(glob.glob(f"{d}/{sd}/*.npy") for sd in SUBDIRS):
+        raise SystemExit(f"{d} already holds per-sample vectors, which convert would keep: delete the store, then init")
     for sd in SUBDIRS:
         os.makedirs(f"{d}/{sd}", exist_ok=True)
     samples = list_samples(base)
@@ -88,8 +100,10 @@ def cmd_init(args):
     m = pd.read_csv(f"{base}/{samples[0]}.tsv", sep="\t",
                     usecols=["chrom", "pos", "ref_len", "alt_len"])
     n_full = len(m)
+    N_FULL_EXPECTED = n_full_expected()
     if n_full != N_FULL_EXPECTED:
-        print(f"WARNING: sample[0] has {n_full:,} rows, expected {N_FULL_EXPECTED:,}")
+        raise SystemExit(f"sample[0] has {n_full:,} rows, but the {lib.PANEL} panel has {N_FULL_EXPECTED:,}: wrong kMate run "
+                         "or wrong KMATE_PANEL; refusing")
     snp = ((m.ref_len == 1) & (m.alt_len == 1)).to_numpy()
     chrom = m.chrom.to_numpy().astype("U5")
     pos = m.pos.to_numpy(); rl = m.ref_len.to_numpy(); al = m.alt_len.to_numpy()
@@ -134,8 +148,11 @@ def _done(d: str, name: str, n_snp: int, n_nonsnp: int) -> bool:
 
 def cmd_convert(args):
     d = args.out_dir
+    lib.check_version_dir(d, "--out-dir")
     meta, snp, samples = _load_meta(d)
     base, n_full = meta["base"], meta["n_full"]
+    if n_full != n_full_expected():
+        raise SystemExit(f"store {d} holds {n_full:,} records, the {lib.PANEL} panel {n_full_expected():,}")
     n_snp, n_nonsnp = meta["n_snp"], meta["n_nonsnp"]
     nonsnp = ~snp
     s, c = args.start, args.count
@@ -172,8 +189,10 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("init", "convert"):
         p = sub.add_parser(name)
-        p.add_argument("--out-dir", required=True)
+        p.add_argument("--out-dir", default=lib.AF_STORE)   # the panel version's store (arch3: common/results/af_store)
         p.add_argument("--base", default=OUT)
+        if name == "init":
+            p.add_argument("--force", action="store_true", help="rewrite the meta.json and index of a store that holds no per-sample vectors yet")
         if name == "convert":
             p.add_argument("--start", type=int, required=True)
             p.add_argument("--count", type=int, required=True)

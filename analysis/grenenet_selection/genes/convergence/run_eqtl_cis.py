@@ -18,8 +18,8 @@ peak over our variant is expected whether or not the indel is causal. It establi
 the gene is under cis regulation and that our variant sits on the regulatory haplotype. It
 is NOT evidence that the indel itself changes expression.
 
-Expression: TG_data_20180606.Rdata, `TG.genes$d_log2_batch` (batch-corrected log2), batch
-`MU` dropped as upstream does, replicate samples averaged per accession (874 samples ->
+Expression: log2(CPM + 1) by the project's one rule (`lib.expression`: the lab's batch-corrected, length-normalised
+values with nothing set to NA, 0 CPM kept, batch MU dropped, replicate samples averaged per accession on the CPM scale;
 507 accessions, 471 of them genotyped).
 
 `gemma -lm 4` is a plain linear model with no kinship term, matching upstream. Population
@@ -28,7 +28,8 @@ whole window rather than moving the peak, but the p-values are not calibrated an
 be read as a profile, not a test.
 
 env: kmate for this script; plink2 + gemma from the gwas_tools env. Compute node, ~1 min/gene.
-Writes results/eqtl/<AGI>.assoc.txt and results/eqtl/cis_eqtl_all.csv.
+Writes results/eqtl/<AGI>.assoc.txt and results/eqtl/cis_eqtl_all.csv (shared by both panel versions: panel-independent;
+under arch3v2 only the registered genes' rows are replaced). Gene list: results{lib.VSUF}/functional_track_candidates.csv.
 """
 from __future__ import annotations
 import os, sys, subprocess, shutil
@@ -43,7 +44,7 @@ import lib                                                       # noqa: E402
 PROJ = os.path.abspath(os.path.join(HERE, "..", "..", "..", ".."))
 EQ = f"{PROJ}/data/eqtl"
 BFILE = f"{EQ}/1001gbi"
-OUT = f"{HERE}/results/eqtl"
+OUT = f"{lib.CONV_RESULTS_SHARED}/eqtl"     # panel-independent (1001G SNPs x 1001T expression): shared by every panel version
 TMP = f"{OUT}/_tmp"
 ENVBIN = "/global/home/users/tbellg/miniforge3/envs/gwas_tools/bin"
 PLINK2, GEMMA = f"{ENVBIN}/plink2", f"{ENVBIN}/gemma"
@@ -51,19 +52,16 @@ WINDOW = 10_000
 MIN_N = 50
 
 # candidate list lives in results/functional_track_candidates.csv (one table, three scripts)
-CANDIDATES = dict(pd.read_csv(f"{HERE}/results/functional_track_candidates.csv")[["gene", "symbol"]]
-                  .drop_duplicates("gene").itertuples(index=False, name=None))
+# (the panel version's registry, results{lib.VSUF}/; candidate_dossier.py registers a gene before its eQTL step)
+_REG = f"{lib.CONV_RESULTS}/functional_track_candidates.csv"
+CANDIDATES = (dict(pd.read_csv(_REG)[["gene", "symbol"]].drop_duplicates("gene").itertuples(index=False, name=None))
+              if os.path.exists(_REG) else {})
 
 
 def phenotypes() -> pd.DataFrame:
-    """accession -> mean d_log2_batch per candidate gene, MU batch dropped."""
-    E = pd.read_csv(f"{EQ}/cand_expression_d_log2_batch.csv", index_col=0)
-    M = pd.read_csv(f"{EQ}/TG_meta.csv")
-    M["index"] = M["index"].astype(str)
-    keep = (M.batch_comb != "MU").values
-    E = E.loc[:, keep]                       # columns are TG.meta$index, in meta order
-    acc = M.loc[keep, "index"].values
-    P = E.T.groupby(acc).mean()              # replicate accessions averaged
+    """accession -> log2(CPM + 1) per candidate gene, by the project's one expression rule (`lib.expression`: the lab's
+    batch-corrected, length-normalised values, MU dropped, 0 CPM kept, replicates averaged on the CPM scale)."""
+    P = np.log2(lib.expression(genes=CANDIDATES).T + 1.0)      # the project's one rule (`lib.expression`)
     P.index.name = "accession"
     return P
 
@@ -128,7 +126,12 @@ def main():
            if (a := run_gene(agi, sym, genes, P, fam)) is not None]
     if out:
         A = pd.concat(out, ignore_index=True)
-        A.to_csv(f"{OUT}/cis_eqtl_all.csv", index=False)
+        f = f"{OUT}/cis_eqtl_all.csv"
+        if lib.PANEL != "arch3" and os.path.exists(f):
+            # the table is shared with arch3 (panel-independent): replace only these genes' rows, keep every other gene's
+            Q = pd.read_csv(f)
+            A = pd.concat([Q[~Q.gene.isin(A.gene)], A], ignore_index=True)
+        A.to_csv(f, index=False)
         print(f"\nwrote {OUT}/cis_eqtl_all.csv  ({len(A):,} SNP tests)")
     shutil.rmtree(TMP, ignore_errors=True)
 

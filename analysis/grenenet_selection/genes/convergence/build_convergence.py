@@ -226,6 +226,13 @@ def main():
     A["L_gea"] = A.E1_gea_multi_cluster & A.E2_gea_clean_axis
     A["L_gwas"] = A.E3_gwas_multi_garden
     A["L_cross"] = A.E4_both_scans
+    # PROVENANCE (2026-10-01). The GEA side is the re-run: MAF 0.05 + founder call rate 0.50,
+    # SVs as truvari events. The GWAS side is NOT -- the per-garden GEMMA scan still predates
+    # the call-rate floor, so `L_gwas` and `L_cross` compare two different variant universes
+    # and are NOT on the same footing as `L_gea`. A gene can carry L_cross only because its
+    # GWAS evidence comes from a stratum the GEA now excludes. Treat both as provisional until
+    # GEMMA is re-run; `L_gea` is the only line fully on the re-run data.
+    A["gwas_arm_prefilter"] = True
     A["n_evidence"] = A[ecols].sum(axis=1)          # kept for auditing, do not rank on
     A["n_independent"] = A[["L_gea", "L_gwas", "L_cross"]].sum(axis=1)
     A = A.sort_values(["n_independent", "gea_n_clusters", "gwas_n_gardens",

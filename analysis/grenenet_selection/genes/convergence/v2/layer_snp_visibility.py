@@ -1,18 +1,18 @@
 #!/usr/bin/env python
 """v2 layer -- is each GEA unit visible to SNPs? Two separate questions, both keyed on `unit`.
 
-1. snp_cosig_2kb  -- a genome-wide Bonferroni SNP hit (any of the 22 axes, tile_cr50 snp scan, MAF > 0.05) within 2 kb of the unit's
+1. snp_cosig_2kb  -- a genome-wide Bonferroni SNP hit (any of the 22 axes, tile_cr50{lib.VSUF} snp scan, MAF > 0.05) within 2 kb of the unit's
    representative position: statistical shadowing (the locus would also have been found by a SNP study). Same method as build_snp_tagging.py.
 2. best_r2_snp    -- the best founder-panel r2 between the unit and any panel SNP within +-50 kb (masked, MAC >= 2): genetic detectability,
    independent of significance. snp_blind = best r2 < 0.2; NaN r2 = untestable, which is NOT the same as untagged.
-   Two SNP sources: the arch3 PANEL SNPs (best_r2_snp) and the GrENE-Net SHORT-READ SNPs (best_r2_shortread). The panel SNPs near an SV are genotyped
+   Two SNP sources: the PANEL SNPs of the panel version (best_r2_snp) and the GrENE-Net SHORT-READ SNPs (best_r2_shortread). The panel SNPs near an SV are genotyped
    from the same graph haplotypes as the SV, so a perfect panel r2 can be partly built in; the short-read r2 is the independent measure of whether a
    SNP study would see the unit (snp_blind_shortread).
-   * SV EVENTS: r3_persite_gwas/results/sv_snp_ld_v2/tagging_svevent_panel_{Chr}.npz (build_tagging_events.py: anchor = union over member
-     alleles). Joined EXACTLY on (chrom, rep_col) -- the panel column of the event's representative record.
+   * SV EVENTS: r3_persite_gwas/results/sv_snp_ld_v2{lib.VSUF}/tagging_svevent_panel_{Chr}.npz (build_tagging_events.py: anchor = union over member
+     alleles; sv_snp_ld_v2{lib.VSUF}, the panel version's). Joined EXACTLY on (chrom, rep_col) -- the panel column of the event's representative record.
    * short indels / MNPs: the record-level tagging_indel_panel_{Chr}.npz (one record = one unit), joined on (chrom, pos, |dlen|) because that
      file carries no record id; tag_join_ambiguous flags positions where several records collapse onto that key.
-Output: results/candidate_list_v2_events_cr50/v2_layer_snp_visibility.csv
+Output: results{lib.VSUF}/candidate_list_v2_events_cr50/v2_layer_snp_visibility.csv (KMATE_PANEL)
 env: kmate. Compute node.
 """
 import os, sys
@@ -22,8 +22,9 @@ sys.path.insert(0, HERE); sys.path.insert(0, CONV); sys.path.insert(0, os.path.a
 import units as UN                                              # noqa: E402
 import build_snp_tagging as bs                                  # noqa: E402  (sig_snps, add_cosig: pure functions)
 import lib                                                      # noqa: E402
-V2 = os.path.join(CONV, "results", "candidate_list_v2_events_cr50")
-TAGDIR = f"{lib.GEA}/r3_persite_gwas/results/sv_snp_ld_v2"
+V2 = os.environ.get("V2_DIR", os.path.join(CONV, f"results{lib.VSUF}", "candidate_list_v2_events_cr50"))   # the panel version's (KMATE_PANEL); V2_DIR: another pool
+TAGDIR = f"{lib.GEA}/r3_persite_gwas/results/sv_snp_ld_v2{lib.VSUF}"         # build_tagging_events.py / build_tagging_masked.py, the panel version's
+bs.WZAIN = f"{lib.GEA}/r2_gea_nonsnp/phase1_replication/results/multiaxis/tile_cr50{lib.VSUF}"   # the SNP scan of the same GEA (bs hard-codes arch3)
 
 P = pd.read_csv(f"{V2}/gea_pool.csv")[["unit", "chrom", "pos", "vclass"]]
 d = UN.info(P.unit.values)                                      # rep_col, dlen, ...

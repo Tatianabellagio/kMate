@@ -23,15 +23,16 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import lib
 
-PANEL = "/global/scratch/users/tbellg/kmate/panel/arch3"
-OUT = f"{lib.GEA}/r1_sv_negative_selection/results/sv_adaptive"
+# panel files from lib (KMATE_PANEL): the panel version's biallelic VCF + meta, the shared multi-allelic catalogue.
+# Output in the version's SV layer dir (arch3: results/sv_adaptive); the file keeps its name arch3_bubble_map.npz.
+OUT = lib.SV_ADAPTIVE
 SV_BP = 50
 
 
 def panel_sv_records(ch):
     """Stream the merged biallelic panel VCF: return (col index, symbolic ID, pos, dlen) for SV records."""
     cl = ch.lower()
-    path = f"{PANEL}/{cl}/merged_231_{cl}_final.vcf.gz"
+    path = lib.panel_vcf(ch)
     cols, ids, poss, dlens = [], [], [], []
     i = 0
     with gzip.open(path, "rt") as fh:
@@ -49,7 +50,7 @@ def panel_sv_records(ch):
 def bubble_of(ch, wanted):
     """Stream the annotated multi-allelic VCF; return {symbolic ID -> bubble id} for ids in `wanted`."""
     cl = ch.lower()
-    path = f"{PANEL}/{cl}/{cl}_135_annotated.sorted.vcf.gz"
+    path = lib.catalogue_vcf(ch)
     out = {}
     with gzip.open(path, "rt") as fh:
         for line in fh:
@@ -72,7 +73,7 @@ def main():
     acc = {}
     for ch in lib.CHROMS:
         cols, ids, poss, dlens, nrec = panel_sv_records(ch)
-        meta = np.load(f"{lib.PROJ}/panel/arch3/{ch.lower()}/var_pa_231_arch3_{ch.lower()}.meta.npz", allow_pickle=True)
+        meta = np.load(f"{lib.var_pa_prefix(ch)}.meta.npz", allow_pickle=True)
         mpos = meta["pos"].astype(np.int64); mdl = meta["alt_len"].astype(np.int64) - meta["ref_len"].astype(np.int64)
         assert nrec == mpos.size, f"{ch}: panel VCF has {nrec:,} records, meta has {mpos.size:,}"
         assert np.array_equal(mpos[cols], poss) and np.array_equal(mdl[cols], dlens), f"{ch}: record order differs from meta"
@@ -86,6 +87,7 @@ def main():
         # how much does the bubble unit differ from the chrom:pos proxy?
         pos_units = len({(p, d > 0) for p, d in zip(poss, dlens)})
         print(f"[{ch}] {cols.size:,} SV records -> {nb:,} bubbles ({miss:,} unmatched); chrom:pos+type proxy gives {pos_units:,} units", flush=True)
+    os.makedirs(OUT, exist_ok=True)
     np.savez_compressed(f"{OUT}/arch3_bubble_map.npz", chroms=np.array(lib.CHROMS, dtype=str), **acc)
     print(f"[wrote] {OUT}/arch3_bubble_map.npz")
 

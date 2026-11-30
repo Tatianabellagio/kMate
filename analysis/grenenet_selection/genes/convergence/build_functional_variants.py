@@ -63,9 +63,12 @@ def downstream_flank(V: pd.DataFrame) -> pd.DataFrame:
     The promoter tier already claims 1 kb upstream of the TSS, so this is the mirror
     case. A variant can be downstream of one gene and upstream of another; the
     promoter assignment wins, because a 5' regulatory hypothesis is the more specific
-    one. Only variants the classifier left non-genic are considered here.
+    one. Only variants the classifier left non-genic are considered here. Same positions and
+    gene models as the location rule (`screen_sig_blocks.classify` -> `lib.locate`): the
+    classifier's loc_lo / loc_hi (an SV's two flanking bases, each a point; else the REF span),
+    and `lib.location_genes`.
     """
-    G = lib.load_genes()
+    G = lib.location_genes()
     idx = {}
     for ch, d in G.groupby("chrom"):
         idx[ch] = (d.start.to_numpy(np.int64), d.end.to_numpy(np.int64),
@@ -77,16 +80,26 @@ def downstream_flank(V: pd.DataFrame) -> pd.DataFrame:
         ch = r.chrom
         if ch in idx:
             st, en, sd, gn = idx[ch]
-            vs = int(r.pos)
-            ve = vs + int(r.ref_len) - 1
+            vs, ve = int(r.loc_lo), int(r.loc_hi)
             # 3' end is `end` on the + strand and `start` on the - strand
             lo = np.where(sd == "+", en + 1, st - FLANK_BP)
             hi = np.where(sd == "+", en + FLANK_BP, st - 1)
-            m = (vs <= hi) & (ve >= lo)
-            if m.any():
-                k = int(np.where(m)[0][0])
+            flk = bool(lib.located_by_flanks([r.ref_len], [r.alt_len])[0])
+            # distance past each gene's 3' end, from the located position(s): an SV's flank in the window (each flank a
+            # point, the nearer one wins), else the REF span's near end
+            dp = np.where(sd == "+", vs - en, st - ve) if not flk else None
+            if flk:
+                dl, dr = np.where(sd == "+", vs - en, st - vs), np.where(sd == "+", ve - en, st - ve)
+                inl, inr = (vs >= lo) & (vs <= hi), (ve >= lo) & (ve <= hi)
+                dp = np.where(inl & (~inr | (np.abs(dl) <= np.abs(dr))), dl, dr)
+                m = inl | inr
+            else:
+                m = (vs <= hi) & (ve >= lo)
+            if m.any():                            # several 3' ends in reach: the nearest, not the first in gene order
+                w = np.where(m)[0]
+                k = int(w[np.argmin(np.abs(dp[w]))])
                 gene = gn[k]
-                dist = int(vs - en[k]) if sd[k] == "+" else int(st[k] - ve)
+                dist = int(dp[k])
         genes.append(gene)
         dists.append(dist)
     V = V.copy()

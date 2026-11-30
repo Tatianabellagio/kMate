@@ -4,6 +4,63 @@ Add new findings at the top with timestamp.
 
 ---
 
+## 2026-10-01 — Founder identity: 7164/6939 resolved with the seed mix; PanGenie true-LOO benchmark
+
+Closes the 2026-05-02 "to investigate" note on the LOO outliers (7164, 6939, 5772, 9947, 9606).
+
+**The 2026-05-02 "LOO" was not leave-one-out.** `pangenie_loo_one.sh` genotyped every founder
+against the shared `pang_135` index, built from all 135 assemblies including the founder's own
+(10002: 86% of its assembly-private Chr1 alleles called 1/1). Re-run as true LOO (founder's
+assembly removed, graph re-indexed; `panel/pangenie_genotyping/scripts/pangenie_trueloo_one.sh`,
+73 founders). Scored in arch3 biallelic space (`analysis/panel_qc/pangenie_accuracy/`); the
+old scorer's per-ALT "any non-REF" dose also inflated SV concordance at multi-allelic bubbles.
+
+**Founder identity** (`reads_vs_assemblies.py` → `founder_identity.py`): each founder's reads vs
+all 135 assemblies. 60 verified; 8 elevated (9606, 7347, 10006, 772, 7298, 8231, 8354, 8230);
+3 near-twin accessions in the graph (6945, 9637, 7127); **2 mismatches: 7164, 6939**. Assembly vs
+every GrENE-Net accession (`assembly_identity_fast.py`): the 7164 and 6939 assemblies match
+none of the 231 (closest 48% / 61% nRD; rank of own accession 154 / 165). Collaborator QC
+(`data/request_assemblies_for_Moi.csv`) had not flagged either — it flags heterozygosity and low
+ONT coverage, which a clean assembly of the wrong plant passes. Its flags agree with ours where
+they overlap (7298 heterozygous blocks → "elevated"; the four low-coverage ONT assemblies 9416,
+9518, 9542, 9564 → verified).
+
+**GrENE-Net cannot arbitrate**: the phase-1 SNP panel was called from the same 1001 G
+resequencing as the short reads, so reads agreeing with GrENE-Net is the same data agreeing
+with itself.
+
+**Seed-mix test** (independent: reads of the sown seed mix, SEEDMIX_S1–S8;
+`seedmix_identity_sites.py`, `_run_seedmix_kmers.sh`; ad-hoc single-copy readout). Founder-private
+SNPs of each version, central 31-mers counted with jellyfish; single-copy sites only (REF count
+0.5–1.5× median, no third-allele k-mer, site ALT freq < 10%). ALT frequency ÷ seed share
+(1 = present, ~0 = absent):
+
+| founder | assembly version | short-read version | reading |
+|---|---|---|---|
+| 765 / 6911 / 10002 (verified) | 0.9 / 1.3 / 2.4 | (few sites) | controls: assembly versions present |
+| 7164 Hau-0 | 1.2 (7 of 8 pools) | 0.17 (low in all pools) | **assembly = sown plant; 1001G / GrENE-Net Hau-0 is the wrong one** |
+| 6939 Mt-0 | 0.29 | 0.40 | neither fits; consistent across pools → sown Mt-0 is a third genotype |
+| 9940 Toufl-1 | 0.49, bimodal (0.6–1.4 in 4 pools, ~0.05 in 4) | 0.52, patchy | seed lot looks like a mixture of genotypes |
+| 9992 Dog-4 | 0.85 | 0.93 (44 sites) | assembly present |
+| 7298 Pi-0 | 0.89 | 0.06 | assembly present |
+
+Caveats: per-pool spread is large (a verified founder ranges 0.4–1.4×); short-read-private sets are
+small and partly old-panel error; seed shares are the planned recipe.
+
+**Decision (production panel, no re-merge):** keep the assemblies of 7164, 9992, 7298, 9606; keep the
+short-read genotypes already used for 5772 / 9947. 6939 and 9940: neither genotype fits the sown
+seeds, but each is ~0.45% of the mix (max AF distortion ≈ its share) — documented, not worth a
+panel rebuild. The old GrENE-Net panel's 7164 genotype is wrong for the sown plant.
+
+**PanGenie benchmark, true LOO, 60 verified founders, production QC, analysis filter (≥2 carriers +
+call rate ≥ 50%), SVs as truvari-collapse events** (`notebooks/pangenie_accuracy_events.ipynb`):
+precision SNP 95.6%, indel/MNP 93.6%, SV 50–500 bp 93.8%, 0.5–5 kb 92.8%, >5 kb 88.9%; recall
+81 / 78 / 74 / 67 / 62%. Exact-path matching (`notebooks/pangenie_accuracy.ipynb`) is much lower
+for large SVs (>5 kb precision 64%), mostly near-identical sister alleles scored as wrong. GQ
+threshold sweep: smooth precision–recall trade-off, no elbow; GQ ≥ 20 is a convention, not tuned.
+
+---
+
 ## 2026-05-06 evening — Production recipe (R1 + smooth) BEATS window_200kb on 3 of 4 regimes
 
 Cross-regime replication of the Route 1 + smoothing winner (`λ=0.3 + smooth=5α0.5`)

@@ -9,7 +9,8 @@ get it*, so a fresh clone can reconstruct it and reproduce the pipeline.
 ## What production actually uses
 
 Only **two** external scripts are on the production path (the arch3 panel build,
-`panel/arch3/`):
+`panel/arch3/`, whose intermediates the production arch3v2 build reuses; `panel/arch3v2/build_arch3v2.sh` also
+calls `external/pangenie-tools/.../convert-to-biallelic.py` itself):
 
 | Tool (dir) | Upstream | Pinned commit | Used by |
 |---|---|---|---|

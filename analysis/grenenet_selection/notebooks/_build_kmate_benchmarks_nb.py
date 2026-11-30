@@ -2,8 +2,8 @@
 """Build + execute `kmate_benchmarks.ipynb`: the kMate main figure (paper_figures/panel_figure_kmate/).
 
 Inputs are precomputed by `benchmarks/simulations/` (runs.py lists every pool and fit; score.py writes the tables to
-`benchmarks/simulations/results/`), so the notebook only reads tables and draws: a rebuild takes seconds.
-Panel A: the data sources are drawn here; the method schematic is an Illustrator drawing (`panel_figure_kmate/kMate_Figure1.ai`):
+`benchmarks/simulations/results_arch3v2/`: the arch3v2 panel), so the notebook only reads tables and draws: a rebuild takes seconds.
+Panel A: the data sources are drawn here; the method schematic is an Illustrator drawing (`panel_figure_kmate/Copy of kMate_Figure1.ai`):
 the figure leaves its slot empty at the exact size, to paste it in; `figure_kmate_preview` shows the PNG in the slot,
 for viewing only.
 Env: basic.  Run: python _build_kmate_benchmarks_nb.py
@@ -17,28 +17,30 @@ NB = f"{HERE}/kmate_benchmarks.ipynb"
 md_title = """# kMate benchmarks: the main-figure panels
 
 Accuracy and speed of kMate's production estimator (`--unit chrom`, per-founder normalisation) on simulated pools
-built from the 231-founder panel (chromosome 1, 10× unless stated). Data: `benchmarks/simulations/` (`runs.py`: every
-pool and fit by figure; `simulate.py`, `fit.py`, `submit.py`; `score.py` → `benchmarks/simulations/results/`). This notebook:
+built from the 231-founder panel, arch3v2 (`panel/arch3v2/README.md`; chromosome 1, 10× unless stated). Data:
+`benchmarks/simulations/` (`runs.py`: every pool and fit by figure; `simulate.py`, `fit.py`, `submit.py`; `score.py` →
+`benchmarks/simulations/results_arch3v2/`). This notebook:
 `notebooks/_build_kmate_benchmarks_nb.py` (edit the builder, then rebuild; seconds).
 
 - **Allele frequencies**: every Chr1 panel record passing the project's variant filter (called in at least 50% of
   the 231 founders, minor-allele count at least 2), truth and estimate paired row by row. SNPs, short variants (under 50 bp) and SV alleles (50 bp or more).
 - **Founder frequencies and speed**: the pool-size × depth runs (5 seeds each), kMate only. The comparison with
   hapFIRE is supplementary.
-- **Simulated genomes**: each founder's Chr1 as the panel VCF records it (consensus on TAIR10), with its missing
-  genotypes written as N (`bcftools consensus -M N`, `benchmarks/p231/scripts/05n_build_fastas_p231n.sh`): the panels
-  give a founder no k-mer at its missing records, so the reads carry no sequence the panel cannot place. Recombinant
+- **Simulated genomes**: each founder's Chr1 as the VCF its k-mer panel is built from records it
+  (`panel/arch3v2/chr1/merged_231_chr1_kpa.vcf.gz`, consensus on TAIR10), with its missing genotypes written as N
+  (`bcftools consensus -M N`, `benchmarks/p231/scripts/05_build_fastas_arch3v2.sh`): the panels give a founder no k-mer
+  at its missing records, so the reads carry no sequence the panel cannot place. Recombinant
   segments are cut from each founder at its own coordinates (the consensus chain), so every individual keeps its whole
   sequence; reads (wgsim, seeded) are proportional to each individual's length without N."""
 
 code_load = r"""
 import os, sys, numpy as np, pandas as pd, matplotlib.pyplot as plt
 sys.path.insert(0, os.getcwd()); import paper_style as PS; TH = PS.TH
-D = "/global/scratch/projects/fc_moilab/tbellg/kmate/benchmarks/simulations/results"
+D = "/global/scratch/projects/fc_moilab/tbellg/kmate/benchmarks/simulations/results_arch3v2"   # config.RESULTS
 SCHEM = f"{os.getcwd()}/paper_figures/panel_figure_kmate/Copy of kMate_Figure1.png"
 SCEN = [("n231_g0", "231 founders"), ("n50_g0", "50 founders"),
         ("n231_g1_self97", "231 founders, 1 generation"), ("n50_g1_self97", "50 founders, 1 generation"),
-        ("n50_g3_self97", "50 founders, 3 generations"), ("n50_g3_dom50_self97", "50 founders, 3 generations,\none founder sweeping")]
+        ("n50_g3_self97", "50 founders, 3 generations"), ("n50_g3_dom50_self97", "50 founders, 3 generations,\none individual sweeping")]
 CLS = [("SNP", "SNPs", TH.GREENS[0]), ("short", "Short variants", TH.GREENS[1]), ("SV", "SV alleles", TH.GREENS[2])]
 PTS = {sc: pd.read_csv(f"{D}/af_points_{sc}.tsv.gz", sep="\t") for sc in ["n50_g3_self97"]}
 ACC = pd.read_csv(f"{D}/af_accuracy.tsv", sep="\t")
@@ -51,7 +53,8 @@ print(ACC.assign(MAE=ACC.MAE.round(4), RMSE=ACC.RMSE.round(4), R2=ACC.R2.round(4
 md_fig = """## Paper figure
 
 `panel_figure_kmate/figure_kmate` (174 × 190 mm): **A** where the data come from (drawn here: long-read assemblies and
-short reads → the 231-founder panel; pool-seq → the reads) above a slot for the method schematic (pasted in Illustrator); **B** founder-frequency error (RMSE) against
+short reads → the 231-founder panel; pool-seq → the reads) above a slot for the method schematic (pasted in Illustrator); **B** founder-frequency error (RMSE over all 231 founders,
+those absent from the pool at true frequency 0; over the pool members only: printed below) against
 the number of founders in the pool, at 1×, 5× and 10× (points: seeds; line: median; dotted: 1/N, the average
 founder's frequency); **C** true vs estimated allele frequency of SNPs, short variants and SV alleles in a 50-founder
 pool after three generations of 97% selfing, 10× (each point a variant, coloured by the local density of variants,
@@ -76,7 +79,7 @@ SCHEM_PX = (5332, 4212)
 SCHEM_SLOT = (X0, 27, SW, SW * SCHEM_PX[1] / SCHEM_PX[0])
 def schem_mm(px, py): return SCHEM_SLOT[0] + px * SCHEM_SLOT[2] / SCHEM_PX[0], SCHEM_SLOT[1] + py * SCHEM_SLOT[2] / SCHEM_PX[0]
 LONG_C, SHORT_C, POOL_C, PANEL_C = "#7D63AB", "#50926B", "#CB932B", "#8D949D"   # the drawings' purple / green / orange / grey
-C_SCEN = "n50_g3_self97"                               # 50 founders, 3 generations of 97% selfing, 10x (pool p231_n50_g3_self97_s42_10x)
+C_SCEN = "n50_g3_self97"                               # 50 founders, 3 generations of 97% selfing, 10x (pool arch3v2_n50_g3_self97_s42_10x)
 def ax_at(fig, x, y, w, h): return fig.add_axes([x * MM / W, 1 - (y + h) * MM / H, w * MM / W, h * MM / H])   # mm from top-left
 def letter(x, y, L): PS.letter(fig_, x * MM, y * MM, L)                                                      # mm from top-left
 
@@ -182,8 +185,9 @@ with PS.style():
 
 # caption numbers
 print("C: MAE, RMSE, R2 per scenario x class: see the table above (scenario n50_g3_self97)")
-h = HS.groupby(["N", "depth"]).agg(rmse=("kmate_h_RMSE", "median"), found=("kmate_n_found", "median"), R2=("kmate_h_R2", "median"))
-print("\nB: founder-frequency RMSE (median of 5 seeds), founders recovered, R2(h):"); print(h.round(4).to_string())
+h = HS.groupby(["N", "depth"]).agg(rmse=("kmate_h_RMSE", "median"), rmse_members=("kmate_h_RMSE_members", "median"),
+                                    found=("kmate_n_found", "median"), R2=("kmate_h_R2", "median"))
+print("\nB: founder-frequency RMSE over the 231 founders and over the pool members (median of 5 seeds), founders recovered, R2(h):"); print(h.round(4).to_string())
 t = TM.groupby("depth")[["kmate_elapsed_s", "kmate_cpu_s", "kmate_max_rss_mb"]].median()
 print("\nSpeed (caption / supplementary): N = 50, alone on a whole node, median wall-clock s, CPU s, peak memory MB:"); print(t.round(0).to_string())
 """
@@ -199,13 +203,14 @@ md_s_af = """## Supplementary: allele-frequency accuracy in every scenario
 
 `kmate_af_accuracy/af_accuracy_scenarios`: true vs estimated allele frequency, rows = SNPs / short variants / SV
 alleles, columns = the eight simulated pools (1, 2, 231 or 50 founders; 0, 1 or 3 generations of 97% selfing; one
-founder sweeping to 50%), 10×, Chr1. In the 1- and 2-founder pools every true frequency is 0, 0.5 or 1, so the panels
+individual at 50% of the pool), 10×, Chr1. In the 1- and 2-founder pools every true frequency is 0, 0.5 or 1, so the panels
 show the estimator's spread around those values directly. Points coloured by the local density of variants (log, relative to each panel's densest
-bin), dashed 1:1 line; RMSE in each panel (MAE / R²: the table printed under the main figure's data cell)."""
+bin; at most 150,000 random points drawn per panel), dashed 1:1 line; RMSE in each panel, over every scored variant
+(MAE / R²: the table printed under the main figure's data cell)."""
 
 code_s_af = r"""
 SCEN8 = [("n1_g0", "1 founder"), ("n2_g0", "2 founders")] + SCEN
-PTS6 = {sc: pd.read_csv(f"{D}/af_points_{sc}.tsv.gz", sep="\t") for sc, _ in SCEN8}
+PTS8 = {sc: pd.read_csv(f"{D}/af_points_{sc}.tsv.gz", sep="\t") for sc, _ in SCEN8}
 def axes_mm(fig, x, y, w, h):
     Wf, Hf = fig.get_size_inches(); return fig.add_axes([x * MM / Wf, 1 - (y + h) * MM / Hf, w * MM / Wf, h * MM / Hf])
 HEAD = {"n1_g0": "1 founder", "n2_g0": "2 founders", "n231_g0": "231\nfounders", "n50_g0": "50\nfounders",
@@ -217,7 +222,7 @@ with PS.style():
     for r, (cl, clab, _) in enumerate(CLS):
         for c, (sc, _) in enumerate(SCEN8):
             a = axes_mm(fig, x0_ + c * (s_ + g_), y0_ + r * (s_ + g_), s_, s_)
-            d = PTS6[sc][PTS6[sc].cls == cl]
+            d = PTS8[sc][PTS8[sc].cls == cl]
             sm = density_scatter(a, d.truth_af.to_numpy(), d.est_af.to_numpy())
             a.set_xlim(-0.03, 1.03); a.set_ylim(-0.03, 1.03); a.set_aspect("equal"); a.tick_params(length=0)
             tk = [0, 0.2, 0.4, 0.6, 0.8, 1]; a.set_xticks(tk); a.set_yticks(tk)
@@ -243,8 +248,8 @@ md_s_hf = """## Supplementary: kMate and hapFIRE
 `kmate_vs_hapfire/kmate_vs_hapfire`: the same simulated pools (1 to 231 founders, 1×, 5×, 10×, 5 seeds, Chr1) run
 through kMate (231-founder panel) and hapFIRE (its own GrENE-Net SNP panel); each tool on its own panel, the only fair
 basis (a shared panel has to impute missing genotypes as reference for hapFIRE). Columns = depth. **A** founder-frequency
-error (RMSE; dotted 1/N). **B** allele-frequency error (RMSE; SNPs only, as for every hapFIRE comparison; the
-call-rate-90% score is in the printed table, indistinguishable from this one) on each tool's own SNPs passing the project filter (kMate: call rate at least 50% and minor-allele count at
+error (RMSE over every founder of the panel; dotted 1/N). **B** allele-frequency error (RMSE; SNPs only, as for every
+hapFIRE comparison; kMate's call-rate-90% score is in the printed table) on each tool's own SNPs passing the project filter (kMate: call rate at least 50% and minor-allele count at
 least 2; hapFIRE's panel is fully imputed: minor-allele count at least 2). **C, D** time per pool, 50 founders, against
 depth: wall-clock and total CPU, each run alone on a whole node of one type (savio3, 40 cores; kMate 8 threads; bwa 8
 threads; hapFIRE single-threaded in this build, alignment included). Points:
@@ -376,18 +381,19 @@ equal frequency, generation 0, 1×, 5×, 10×, 5 seeds, Chr1; reads simulated fr
 panel VCF records it (consensus on TAIR10, `bcftools consensus -M N`: a founder's missing genotypes are written as N, as the
 production k-mer panel treats them, so the reads carry no sequence the panel cannot place; for hapFIRE, from its fully
 imputed GrENE-Net SNP genomes, same founder draw). Arms: kMate with the production 231-founder panel on the same
-reads; kMate with a 78-founder panel (`benchmarks/p80/scripts/build_p78_panels.py`: records and k-mers no longer
+reads (a small handicap for this arm: the reads follow the long-read panel's genotypes, which differ slightly from the
+231 panel's long-read side, so about 0.2% of the panel k-mers in a founder's reads are not in its 231-panel row); kMate with a 78-founder panel (`benchmarks/p80/scripts/build_p78_panels.py`: records and k-mers no longer
 variable among the 78 dropped) with and without the private k-mer filter (recomputed for 78 founders); hapFIRE with the
 GrENE-Net VCF cut to the 78 (sites no longer polymorphic dropped). The figure shows kMate's best setting
 (long-read panel, private k-mer filter) against hapFIRE; every arm is in the tables below. Columns = depth. **A**
 founder-frequency error (RMSE over the 78 founders; below 1e-5 drawn at 1e-5). **B** allele-frequency error (RMSE) on
 SNPs only (as for every hapFIRE comparison) with minor-allele count at least 2 among the 78 founders, kMate: called in at
-least 50% of the 78 (at least 90%: in the tables below, indistinguishable; hapFIRE's panel is fully imputed). Data: figure
+least 50% of the 78 (at least 90%: in the tables below; hapFIRE's panel is fully imputed). Data: figure
 `longread_grid` in `benchmarks/simulations/runs.py` (kMate and hapFIRE) → `longread_grid.tsv`."""
 
 code_s_lr = r"""
 LR = pd.read_csv(f"{D}/longread_grid.tsv", sep="\t")
-ARMS_ALL = [("p231", "kMate, 231-founder panel", TH.GREENS[0], "-"), ("p78_unfilt", "kMate, long-read panel, no filter", TH.GREENS[1], "-"),
+ARMS_ALL = [("arch3v2", "kMate, 231-founder panel", TH.GREENS[0], "-"), ("p78_unfilt", "kMate, long-read panel, no filter", TH.GREENS[1], "-"),
             ("p78_filt", "kMate, long-read panel, private k-mer filter", TH.GREENS[2], "-"), ("hapfire", "hapFIRE, long-read founders", "#8A8A8A", "-")]
 ARMS = [("p78_filt", "kMate", TH.GREENS[2], "-"), ("hapfire", "hapFIRE", "#8A8A8A", "-")]   # plotted: kMate's best setting vs hapFIRE
 NL = sorted(LR.N.unique()); xpl = {n: i for i, n in enumerate(NL)}
@@ -425,7 +431,7 @@ for col, nm in (("h_rmse78", "founder-frequency RMSE (78 founders)"), ("h_misass
                 ("af_rmse_all", "allele-frequency RMSE, SNPs + short variants + SVs, call rate >= 50% (kMate only)")):
     print(f"\n{nm}, 10x, median of 5 seeds:")
     print(LR[LR.depth == 10].pivot_table(index="N", columns="arm", values=col, aggfunc="median").reindex(columns=[a for a, *_ in ARMS_ALL]).dropna(axis=1, how="all").rename(columns=lab).round(4).to_string())
-print("\nfrequency on short-read founders, kMate 231 panel (median):"); print(LR[LR.arm == "p231"].pivot_table(index="N", columns="depth", values="h_on_short", aggfunc="median").round(3).to_string())
+print("\nfrequency on short-read founders, kMate 231 panel (median):"); print(LR[LR.arm == "arch3v2"].pivot_table(index="N", columns="depth", values="h_on_short", aggfunc="median").round(3).to_string())
 print("\none-founder pools, frequency on the true founder (median over depths and seeds):"); print(LR[LR.N == 1].groupby("arm").h_true_founder.median().rename(index=lab).round(3).to_string())
 print("\ntime per pool, 50 founders (min, median):"); print((LR[LR.N == 50].groupby(["arm", "depth"])[["elapsed_s", "cpu_s"]].median() / 60).round(1).to_string())
 """
@@ -447,7 +453,7 @@ and written to `notebooks/plots/kmate_unitbench_*.png`."""
 
 code_ub_load = r"""
 U = pd.read_csv(f"{D}/units.tsv", sep="\t")
-UB, UBM = U[U.founders == "p78"], U[U.founders == "p231"]           # long-read panel, mixed panel
+UB, UBM = U[U.founders == "p78"], U[U.founders == "arch3v2"]           # long-read panel, mixed panel
 def wkb(u): return int(u[2:-1]) if u.startswith("bp") else None
 WINS = sorted({u for u in UB.unit if u.startswith("bp")}, key=wkb)
 UNITS_UB = ["chrom"] + WINS + ["ld"]

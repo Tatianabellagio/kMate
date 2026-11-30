@@ -84,7 +84,9 @@ def parse_kmer_file(kmers_tsv_gz: str) -> list[dict]:
         for line in f:
             p = line.rstrip("\n").split("\t")
             chrom, start, end = p[0], int(p[1]), int(p[2])
-            kmers = p[3].split(",") if p[3] else []
+            # build_kmers_tsv.py writes the literal "nan" for a bubble with no unique k-mer (652 such bubbles on Chr5);
+            # it is not a k-mer (arch3v2 fix; arch3's kmer_pa kept "nan" as a bogus 3-character k-mer)
+            kmers = p[3].split(",") if p[3] and p[3] != "nan" else []
             overhang = p[4] if len(p) > 4 else ""
             bubbles.append({
                 "chrom": chrom, "start": start, "end": end,

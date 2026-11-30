@@ -14,14 +14,14 @@ shows an empty Manhattan and reads as a null (this is what CML50 looked like bef
 the gwas mode existed).
 
   "gea"  (default)  LFMM p on the candidate's climate axis, from the production table
-                    `results/multiaxis/tile_cr50` (MAF >= 0.05, founder call rate >= 0.50,
+                    `results/multiaxis/tile_cr50{lib.VSUF}` (MAF >= 0.05, founder call rate >= 0.50,
                     K=16, raw p): one point per record for SNPs / short indels, one per
                     Truvari EVENT for SVs, drawn at the event's representative allele.
                     Colour = climate Δp (hot−cold, mean gen 1-3; an event's is the sum
                     over its member records). Bonferroni 0.05/n per class on the axis.
                     The lead is found by unit; one the call-rate floor removed is stated
-                    in panel A. Optional cfg "store_row" (af_store non-SNP row, as in
-                    evidence_matrix.csv) picks the unit when the allele key names two.
+                    in panel A. Optional cfg "store_row" (af_store non-SNP row, as in the
+                    dossier's results/candidates/<SYM>.json) picks the unit when the allele key names two.
   "gwas"            GEMMA per-garden p on the founder selection coefficient `s`, from
                     `r3_persite_gwas/results/gemma_gwas/persite_gwas_{snp,nonsnp,sv}.npz`,
                     for ONE garden (`garden`, default = the lead's median-strength
@@ -39,9 +39,11 @@ Usage (one candidate; JSON config as argv[1]):
   PY plot_locus_combined.py '{"gene":"AT4G11600","sym":"GPX6","chrom":"Chr4",
      "gstart":7009769,"gend":7011375,"vpos":7011705,"ref_len":1225,"alt_len":61,
      "axis":"pc1","pad":8000}'
-  Optional: "pad" narrows the window, "compact": true shrinks the canvas for slides,
+  Optional: "pad" narrows the window, "window": [lo, hi] sets it explicitly, "highlight_sig_sv": true marks every SV
+  event significant on any of the 22 axes (gold), "compact": true shrinks the canvas for slides,
   "inset": false drops the gene-zoom inset (redundant once the window is tight),
-  "suffix" keeps that render beside the standard one.
+  "suffix" keeps that render beside the standard one. "show_nocall": false hides the
+  no-call marks in the founder panel (drawn by default).
   PY plot_locus_combined.py '{"gene":"AT5G04170","sym":"CML50","chrom":"Chr5",
      "gstart":1145431,"gend":1147781,"vpos":1146373,"ref_len":95,"alt_len":1,
      "scan":"gwas","pad":8000}'
@@ -70,15 +72,16 @@ TH.apply()
 # results/multiaxis/_superseded_pre_cr50/). snp / smallindel rows are records (a short indel is
 # one record = one unit); sv rows are Truvari EVENTS (`unit`) shown at their representative
 # member allele (most carriers) -- so the candidate allele is matched by unit, never by key.
-TILE = f"{lib.GEA}/r2_gea_nonsnp/phase1_replication/results/multiaxis/tile_cr50"
-UNITS_NPZ = f"{lib.GEA}/r1_sv_negative_selection/results/sv_adaptive/nonsnp_event_units.npz"
-CR_FLOOR = int(np.ceil(0.50 * 231))      # founders called, the tile_cr50 call-rate floor
-GROUP_MEANS = f"{lib.GEA}/common/results/group_means.npz"
-BIO_CSV = ("/global/scratch/users/tbellg/gea_grene-net/key_files/"
-           "1001g_regmap_grenet_ecotype_info_corrected_bioclim_2024May16.csv")
+# Panel version (KMATE_PANEL): every input below is lib's for that version; renders go to lib.DISSECTION_LOCI (one
+# folder for every panel; lib.save_unlinked keeps hard-linked dossier copies intact) and region extracts to
+# lib.DISSECTION_REGIONS, tagged by panel in the file name so an arch3 extract is never reused for arch3v2.
+TILE = lib.GEA_TILE                                         # tile_cr50{lib.VSUF}
+UNITS_NPZ = f"{lib.SV_ADAPTIVE}/nonsnp_event_units.npz"
+N_FOUNDERS = len(np.load(f"{lib.var_pa_prefix('Chr1')}.meta.npz", allow_pickle=True)["founders"])   # 231
+CR_FLOOR = int(np.ceil(0.50 * N_FOUNDERS))      # founders called, the tile_cr50 call-rate floor
+GROUP_MEANS = lib.GROUP_MEANS                    # group_means{lib.VSUF}.npz (common/build_group_means.py)
 BCF = "/global/home/users/tbellg/miniforge3/envs/kmate/bin/bcftools"
-GWASD = f"{lib.GEA}/r3_persite_gwas/results/gemma_gwas"
-PANEL = "/global/scratch/projects/fc_moilab/tbellg/kmate/panel/arch3"
+GWASD = f"{lib.GEA}/r3_persite_gwas/results/gemma_gwas"    # arch3 only: the per-garden GEMMA scan has no arch3v2 run
 # gea mode: -log10(0.05 / n rows) per class, re-derived from the table in load_gea (tile_cr50
 # holds 1,790,024 / 603,630 / 20,134 rows on every axis; 7.606 / 7.131 / 5.742 were the old
 # pre-floor counts)
@@ -90,7 +93,7 @@ BONF_GWAS = {"snp": 7.545, "nonsnp": 7.021, "sv": 5.408}
 CLSMARK = {"snp": ("o", 22), "smallindel": ("s", 26), "sv": ("D", 40)}
 CLSNAME = {"snp": "SNP", "smallindel": "indel", "sv": "SV"}
 DPCMAP = mcolors.LinearSegmentedColormap.from_list("dp", ["#2166ac", "#f7f7f7", "#b2182b"])
-BLUERED = mcolors.LinearSegmentedColormap.from_list("br", ["#2166ac", "#b3b3b3", "#b2182b"])
+NOCALL = "#3D7DB8"                      # founder panel: no-call cells (distinct from REF = blank)
 LDCMAP = mcolors.LinearSegmentedColormap.from_list(
     "ld", ["#ffffff", "#e0e0f0", "#b3a2c8", "#8073ac", "#542788", "#2d004b"])
 
@@ -106,9 +109,9 @@ def diverging(mid, vmax):
 
 def region_vcf(cfg, lo, hi):
     ch = cfg["chrom"]; ci = ch.replace("Chr", "")
-    panel = f"{lib.PROJ}/panel/arch3/chr{ci}/merged_231_chr{ci}_final.vcf.gz"
-    out = f"{HERE}/regions/{cfg['sym']}_{ch}_{lo}_{hi}.vcf.gz"
-    os.makedirs(f"{HERE}/regions", exist_ok=True)
+    panel = lib.panel_vcf(ch)                                   # the panel version's VCF
+    out = f"{lib.DISSECTION_REGIONS}/{cfg['sym']}_{ch}_{lo}_{hi}{lib.VSUF}.vcf.gz"   # cache, tagged by panel (arch3 = no tag)
+    os.makedirs(lib.DISSECTION_REGIONS, exist_ok=True)
     if not os.path.exists(out):
         subprocess.run([BCF, "view", "-r", f"{ch}:{lo}-{hi}", "-e", "AC=0",
                         "-Oz", "-o", out, panel], check=True)
@@ -158,7 +161,7 @@ def absent_reason(units):
     if not units:
         return "below the MAF or call-rate floor"
     nc = int(min(_unit_index()["ncal"][u] for u in units))
-    return (f"founder call rate {nc}/231 < 0.50 floor" if nc < CR_FLOOR
+    return (f"founder call rate {nc}/{N_FOUNDERS} < 0.50 floor" if nc < CR_FLOOR
             else "below the MAF 0.05 floor")
 
 
@@ -191,6 +194,11 @@ def load_gea(cfg, lo, hi, units=()):
                                      "unit", "cls", "lead", "nlp", "dp"])
     g["nlp"] = -np.log10(g.pval.clip(lower=1e-300))
     z = np.load(GROUP_MEANS, allow_pickle=False)
+    # group_means' non-SNP rows must be the af_store index_nonsnp rows in order (the event dp below sums by row index)
+    _ns = ~((z["ref_len"] == 1) & (z["alt_len"] == 1))
+    _I = np.load(f"{lib.AF_STORE}/index_nonsnp.npz", allow_pickle=True)
+    assert int(_ns.sum()) == len(_I["pos"]) and np.array_equal(z["pos"][_ns], _I["pos"]) \
+        and np.array_equal(z["alt_len"][_ns], _I["alt_len"]), "group_means / af_store non-SNP rows misaligned (panel mix?)"
     div = (z["hot_g1"] - z["cold_g1"]) + (z["hot_g2"] - z["cold_g2"]) + (z["hot_g3"] - z["cold_g3"])
     dp = div / 3.0
     snp_rec = (z["ref_len"] == 1) & (z["alt_len"] == 1)
@@ -226,7 +234,7 @@ def _panel_sizes(ch, want):
     caveat applies (see memory `panel-multiallelic-pos-key-trap`). This only sets a
     marker glyph here; nothing quantitative depends on it.
     """
-    f = f"{PANEL}/{ch.lower()}/var_pa_231_arch3_{ch.lower()}.meta.npz"
+    f = f"{lib.var_pa_prefix(ch)}.meta.npz"                       # the panel version's
     d = np.load(f, allow_pickle=True)
     sel = np.isin(d["pos"], np.asarray(want))
     s = pd.DataFrame({"pos": d["pos"][sel],
@@ -318,13 +326,44 @@ def load_panel(vcf, ch, lo, hi):
     G = np.array(G, np.int8).T
     MISS = np.array(MISS, bool).T
     V = pd.DataFrame(recs, columns=["pos", "ref_len", "alt_len", "cls"])
-    bio1 = pd.read_csv(BIO_CSV).set_index("ecotypeid")["bio1"].to_dict()
+    bio1 = lib.founder_climate()["bio1"].to_dict()        # the project's one founder-climate table
     b1 = np.array([bio1.get(e, np.nan) for e in samp])
     return np.array(samp), b1, V, G, MISS
 
 
+def event_members(units):
+    """Member alleles of a Truvari EVENT lead: [(pos, ref_len, alt_len, n_records)], or None when the lead is a
+    single record (SNP / small indel / one-allele SV) or the unit is ambiguous."""
+    if len(units) != 1:
+        return None
+    S = _unit_index(); u = int(units[0])
+    rows = S["indices"][S["indptr"][u]:S["indptr"][u + 1]]
+    if len(rows) < 2:
+        return None
+    keys = {}
+    for i in rows:
+        k = (int(S["pos"][i]), int(S["ref_len"][i]), int(S["alt_len"][i]))
+        keys[k] = keys.get(k, 0) + 1
+    return [(*k, n) for k, n in sorted(keys.items())]
+
+
+def member_cols(V, cfg):
+    """[(member, columns of V)] for an event lead's member alleles (exact pos / ref_len / alt_len)."""
+    out = []
+    for m in cfg.get("_members") or []:
+        c = np.where((V.pos.values == m[0]) & (V.ref_len.values == m[1]) & (V.alt_len.values == m[2]))[0]
+        if len(c):
+            out.append((m, c))
+    return out
+
+
 def agg_lead(V, G, cfg):
-    """Aggregate ALT carriers of the lead variant at its position (multiallelic-safe)."""
+    """Aggregate ALT carriers of the lead variant at its position (multiallelic-safe). An EVENT lead is the
+    union of its member alleles (a founder carries the event if it carries ANY member)."""
+    mc = member_cols(V, cfg)
+    if mc:
+        cols = np.concatenate([c for _, c in mc])
+        return (G[:, cols].sum(1) > 0).astype(float)
     size = abs(cfg["alt_len"] - cfg["ref_len"])
     at = V.pos.values == cfg["vpos"]
     if size >= 50:
@@ -338,7 +377,10 @@ def agg_lead(V, G, cfg):
 
 
 def lead_cols(V, cfg):
-    """Column indices of the focal variant (same rule as agg_lead, multiallelic-safe)."""
+    """Column indices of the focal variant (same rule as agg_lead, multiallelic-safe); an event lead = all member alleles."""
+    mc = member_cols(V, cfg)
+    if mc:
+        return np.concatenate([c for _, c in mc])
     size = abs(cfg["alt_len"] - cfg["ref_len"])
     at = V.pos.values == cfg["vpos"]
     if size >= 50:
@@ -551,6 +593,13 @@ def gene_track(ax, cfg, y0, dy, lo, hi, models):
         overflow and drops the horizontal one."""
         return max(a, lo), min(b, hi)
 
+    # gene symbols where one exists (UniProt primary name, cached by plot_atac.gene_symbols; TAIR10's GFF carries only
+    # the locus id); a gene without a symbol keeps its AGI. Any lookup failure falls back to AGIs, never fails the plot.
+    try:
+        import plot_atac as _PA
+        SYM = _PA.gene_symbols(sorted(gs.gene.unique()))
+    except Exception as e:                                       # noqa: BLE001
+        print(f"  gene symbols unavailable ({e}); labelling with AGIs"); SYM = {}
     for _, g in gs.iterrows():
         hl = g.gene == cfg["gene"]
         col = "#b2182b" if hl else "#666"
@@ -585,12 +634,57 @@ def gene_track(ax, cfg, y0, dy, lo, hi, models):
                 ax.add_patch(Rectangle((a, y0 - dy * 0.5), max(b - a, 1), dy,
                              facecolor=col, edgecolor="none", alpha=al, zorder=6,
                              clip_on=False))
-        lab = cfg["sym"] if hl else g.gene
+        lab = cfg["sym"] if hl else (SYM.get(g.gene) or g.gene)
         la, lb = cl(g.start, g.end)                     # label over the VISIBLE part
         ax.text((la + lb) / 2, y0 + dy * 0.9, lab, ha="center", va="bottom",
                 fontsize=6.5 if hl else 4.8, style="italic",
                 color=col, clip_on=False)
     return models
+
+
+HLC = "#E8A317"                     # highlight colour for significant SV events (opt-in, `highlight_sig_sv`)
+AXES22 = [f"bio{i}" for i in range(1, 20)] + ["pc1", "pc2", "pc3"]
+
+
+def highlight_sig_sv(cfg, gea, axM, axH, lo, hi, ytop):
+    """Opt-in (`"highlight_sig_sv": true`): every SV EVENT in the window that clears the SV-scan Bonferroni (0.05 / n
+    units of that axis) on ANY of the 22 axes -- a gold diamond at its p on the PLOTTED axis (it may be significant only
+    on another one, so it can sit low here), a dotted guide through panels A and B, and a label: size, the axes it is
+    significant on, its best -log10 p. Units are matched by `unit`, never by coordinates."""
+    rows = []
+    for ax_ in AXES22:
+        d = pd.read_csv(f"{TILE}/lfmm_sv_gen9_{ax_}.csv", usecols=["chrom", "pos", "ref_len", "alt_len", "unit", "pval"])
+        b = 0.05 / len(d)
+        w = d[(d.chrom == cfg["chrom"]) & d.pos.between(lo, hi) & (d.pval < b)]
+        rows += [dict(unit=int(r.unit), pos=int(r.pos), size=int(r.alt_len - r.ref_len), axis=ax_,
+                      nlp=-np.log10(r.pval)) for r in w.itertuples()]
+    if not rows:
+        print("  highlight_sig_sv: no significant SV event in the window"); return
+    S = (pd.DataFrame(rows).groupby(["unit", "pos", "size"])
+         .agg(axes=("axis", lambda x: ",".join(x)), best=("nlp", "max")).reset_index().sort_values("pos"))
+    sv = gea[gea.cls == "sv"] if len(gea) else gea
+    key, prev, shift = [], None, 0
+    for k, r in enumerate(S.itertuples(), start=1):            # numbered markers + one key box: labels never collide
+        for ax in (axM, axH):
+            ax.axvline(r.pos, color=HLC, lw=1.1, ls=":", alpha=0.95, zorder=2)
+        here = sv[sv.unit == r.unit] if len(sv) else sv
+        y = float(here.nlp.max()) if len(here) else 0.3
+        if len(here):
+            axM.scatter(here.pos, here.nlp, marker="D", s=120, facecolor=HLC, edgecolor="black", linewidths=0.9, zorder=6)
+        # events closer than 2% of the window: fan their number tags out sideways
+        shift = (shift + 1) if prev is not None and (r.pos - prev) < 0.02 * (hi - lo) else 0
+        prev = r.pos
+        axM.annotate(str(k), (r.pos, y), xytext=(14 * shift, 9 + 8 * shift), textcoords="offset points", ha="center",
+                     va="bottom", arrowprops=dict(arrowstyle="-", color=HLC, lw=0.6) if shift else None,
+                     fontsize=7.5, fontweight="bold", color="#7A5200", zorder=8,
+                     bbox=dict(boxstyle="circle,pad=0.15", fc="white", ec=HLC, lw=0.8))
+        key.append(f"{k}  {r.pos:,}  {'+' if r.size > 0 else '−'}{abs(r.size):,} bp  ·  {r.axes}  ({r.best:.1f})")
+    axM.annotate("significant SV events (net size · axes · best −log10 p)\n" + "\n".join(key), (0.995, 0.02),
+                 xycoords="axes fraction", ha="right", va="bottom", fontsize=6.8, color="#5A3E00", zorder=9,
+                 family="monospace", bbox=dict(fc="white", ec=HLC, lw=0.8, alpha=0.92, pad=3))
+    print(f"  highlight_sig_sv: {len(S)} significant SV events in the window")
+    for r in S.itertuples():
+        print(f"    unit {r.unit} {r.pos:,} {r.size:+,} bp  axes {r.axes}  best -log10 p {r.best:.2f}")
 
 
 def main():
@@ -599,8 +693,12 @@ def main():
     ch = cfg["chrom"]
     lo = min(cfg["gstart"], cfg["vpos"]) - pad
     hi = max(cfg["gend"], cfg["vpos"] + cfg["ref_len"]) + pad
+    if cfg.get("window"):                                   # explicit [lo, hi] overrides gene +- pad
+        lo, hi = int(cfg["window"][0]), int(cfg["window"][1])
     cfg["_lo"], cfg["_hi"] = lo, hi
     scan = cfg.get("scan", "gea")
+    if scan == "gwas" and lib.PANEL != "arch3":
+        raise SystemExit(f"gwas mode reads the arch3 per-garden GEMMA scan ({GWASD}); there is no {lib.PANEL} run of it")
     vcf = region_vcf(cfg, lo, hi)
     prof = lead_gwas_profile(cfg) if scan == "gwas" else None
     if scan == "gwas":
@@ -637,6 +735,10 @@ def main():
         cfg["_absent"] = None if len(lead) else absent_reason(units)
         gea = gea[(gea.pos >= lo) & (gea.pos <= hi)] if len(gea) else gea
     samp, b1, V, G, MISS = load_panel(vcf, ch, lo, hi)
+    cfg["_members"] = event_members(units) if scan != "gwas" else None
+    if cfg["_members"]:
+        print(f"  EVENT lead: {len(cfg['_members'])} member alleles, "
+              f"{len(member_cols(V, cfg))} found in the window panel; carriers = union of members")
     # exon/CDS structure for the window, parsed once and reused by the gene track
     models = load_gene_models(ch, lo, hi)
     # the lead's footprint: for a deletion the REF spans pos..pos+ref_len-1 and the
@@ -663,8 +765,7 @@ def main():
         dpmax = np.nanpercentile(np.abs(gea.dp.dropna()), 98) if gea.dp.notna().any() else 0.05
         dnorm = diverging(0, dpmax or 0.05)
         cblab = r"$\Delta p$ (hot$-$cold, gen1-3)"
-    b1mid = float(np.nanmean(b1))
-    bnorm = diverging(b1mid, np.nanmax(np.abs(b1 - b1mid)))
+    bnorm, bcmap = TH.founder_norm("bio1"), TH.climate_cmap("bio1")   # founders: the gardens' bio1 map, founders' range
     order = np.argsort(np.nan_to_num(b1, nan=1e9)); nF = len(samp)
     yrow = {int(i): nF - 1 - k for k, i in enumerate(order)}
     # gea: the lead's own unit (an SV event row sits at its representative allele, which can
@@ -720,14 +821,19 @@ def main():
                      bbox=dict(fc="white", ec="none", alpha=0.85, pad=1.5))
     ytop = max(9.0, (gea.nlp.max() if len(gea) else 8) + 1.8)
     axM.set_ylim(-0.4, ytop)
+    if cfg.get("highlight_sig_sv") and scan != "gwas":
+        highlight_sig_sv(cfg, gea, axM, axH, lo, hi, ytop)
     axM.set_ylabel(rf"$-\log_{{10}}p$ GEMMA on $s$ (garden {cfg['_garden']})"
                    if scan == "gwas" else
                    rf"$-\log_{{10}}p$ LFMM ({cfg['axis']})", fontsize=9)
     gene_track(axM, cfg, ytop - 0.5, 0.34, lo, hi, models)
     gene_zoom_inset(axM, cfg, models, dstart, dend, featc)
-    axM.legend(handles=[Line2D([], [], marker=CLSMARK[c][0], ls="", mfc="grey", mec="white",
-               ms=6, label=CLSNAME[c]) for c in ("snp", "smallindel", "sv")],
-               loc="upper left", frameon=False, fontsize=7)
+    _h = [Line2D([], [], marker=CLSMARK[c][0], ls="", mfc="grey", mec="white", ms=6, label=CLSNAME[c])
+          for c in ("snp", "smallindel", "sv")]
+    if cfg.get("highlight_sig_sv") and scan != "gwas":
+        _h.append(Line2D([], [], marker="D", ls=":", color=HLC, mfc=HLC, mec="black", ms=6,
+                         label="SV event, Bonferroni on any of 22 axes"))
+    axM.legend(handles=_h, loc="upper left", frameon=False, fontsize=7)
     for sp in ("top", "right"):
         axM.spines[sp].set_visible(False)
     axM.tick_params(labelbottom=False)
@@ -744,7 +850,7 @@ def main():
     x_gt = lo - (hi - lo) * 0.030                 # focal-genotype strip
     x_t = x_gt - stripw - gap                     # home-temperature strip
     for i in range(nF):
-        c = BLUERED(bnorm(b1[i])) if not np.isnan(b1[i]) else "#CCCCCC"
+        c = bcmap(bnorm(b1[i])) if not np.isnan(b1[i]) else "#CCCCCC"
         axH.add_patch(Rectangle((x_t, yrow[i] - 0.5), stripw, 1.0, facecolor=c,
                       edgecolor="none", zorder=2, clip_on=False))
 
@@ -764,10 +870,45 @@ def main():
                      xy=(x_t, nF + 1.5), xycoords=("data", "data"), fontsize=7,
                      color="#5E5E5E", ha="left", va="bottom", annotation_clip=False)
         # carriers also marked in the body, so their haplotype context is readable
-        for i in np.where(alt)[0]:
-            axH.plot([cfg["vpos"]], [yrow[i]], marker="D", ms=3.2, color="#B2182B",
-                     zorder=6, clip_on=False)
+        mc = member_cols(V, cfg)
+        if len(mc) > 1:
+            # EVENT: one colour per member allele, so the alleles the event groups can be told apart
+            pal = plt.get_cmap("tab10" if len(mc) <= 10 else "tab20")
+            order = sorted(range(len(mc)), key=lambda k: -int((G[:, mc[k][1]] == 1).any(1).sum()))
+            hand = []
+            for rank, k in enumerate(order):
+                (mp, mrl, mal, _), cc = mc[k]
+                car = np.where((G[:, cc] == 1).any(1))[0]
+                col = pal(rank % pal.N)
+                axH.scatter([mp] * len(car), [yrow[i] for i in car], marker="D", s=14, color=col,
+                            edgecolors="white", linewidths=0.3, zorder=6, clip_on=False)
+                if rank < 8:
+                    hand.append(Line2D([], [], marker="D", ls="", mfc=col, mec="white", ms=5,
+                                       label=f"{mal - mrl:+d} bp @ {mp:,}  (n={len(car)})"))
+            if len(mc) > 8:
+                hand.append(Line2D([], [], ls="", label=f"+ {len(mc) - 8} rarer member alleles"))
+            axH.add_artist(axH.legend(handles=hand, loc="upper left", frameon=True, framealpha=0.85,
+                                      fontsize=6.5, title=f"event member alleles ({len(mc)}), carriers = any",
+                                      title_fontsize=6.5))
+        else:
+            for i in np.where(alt)[0]:
+                axH.plot([cfg["vpos"]], [yrow[i]], marker="D", ms=3.2, color="#B2182B",
+                         zorder=6, clip_on=False)
 
+    # no-call cells, every record: without them a founder with no genotype at a record reads as
+    # REF, and a stretch called only in the 78 assembly founders (GPX6) is invisible
+    if cfg.get("show_nocall", True):
+        jj, ii = np.where(MISS.T)
+        axH.scatter(V.pos.values[jj], [yrow[i] for i in ii], s=1.2, marker="|", c=NOCALL,
+                    alpha=0.35, linewidths=0.6, zorder=2.5)
+        cr = 1 - MISS.mean(0)
+        print(f"  no-call: {int(MISS.sum()):,} of {MISS.size:,} founder x record cells; records called in"
+              f" < 50% of founders: {int((cr < 0.5).sum())} of {len(cr)}"
+              f" (exactly the 78 assembly founders: {int((np.abs(cr - 78 / N_FOUNDERS) < 0.003).sum())})")
+        axH.legend(handles=[Line2D([], [], marker="|", ls="", color=NOCALL, ms=7, mew=1.2,
+                                   label="no call (founder not genotyped at that record)")],
+                   loc="lower right", bbox_to_anchor=(1.0, 1.0), frameon=False, fontsize=7,
+                   borderaxespad=0.2)
     for cls, (mk, base, col, al) in (
             ("snp", (".", 0.5, "#9E9E9E", 0.16)),
             ("smallindel", ("s", 2.4, "#E67E22", 0.22)),
@@ -784,7 +925,7 @@ def main():
     ticks = np.linspace(lo, hi, 6).astype(int)
     axH.set_xticks(ticks); axH.set_xticklabels([f"{t:,}" for t in ticks], fontsize=7)
     axH.set_xlabel(f"{ch} position (bp)", fontsize=9)
-    cbb = fig.colorbar(plt.cm.ScalarMappable(cmap=BLUERED, norm=bnorm), ax=axH,
+    cbb = fig.colorbar(plt.cm.ScalarMappable(cmap=bcmap, norm=bnorm), ax=axH,
                        fraction=0.02, pad=0.005)
     cbb.set_label("home temperature (°C)", fontsize=7); cbb.ax.tick_params(labelsize=6.5)
 
@@ -821,7 +962,7 @@ def main():
         cls_pref = [c for c in ("sv", "nonsnp", "snp") if c in T.columns]
         main = max(cls_pref, key=lambda c: int((T[c] >= BONF_GWAS[c]).sum()))
         axG.bar(x, T[main], width=0.72, zorder=3,
-                color=[BLUERED(bnorm(v)) for v in T.bio1], edgecolor="none")
+                color=[TH.climate_cmap("bio1")(TH.climate_norm("bio1")(v)) for v in T.bio1], edgecolor="none")   # gardens: the garden scale
         # only the SV-scan threshold, matching panel A
         axG.axhline(BONF_GWAS[main], ls="--", lw=0.8, color="#b2182b", zorder=2)
         axG.text(-0.65, BONF_GWAS[main], f"{CLSNAME.get(main, main)} Bonf", ha="left",
@@ -846,11 +987,11 @@ def main():
     # both, and so a gwas-mode run never silently overwrites a gea-mode figure
     # `suffix` keeps a zoomed or compact render beside the standard one instead of
     # overwriting it -- the dossier figure and the talk figure are both wanted
-    out = (f"{HERE}/loci/{cfg['sym']}_combined" + ("_gwas" if scan == "gwas" else "")
+    out = (f"{lib.DISSECTION_LOCI}/{cfg['sym']}_combined" + ("_gwas" if scan == "gwas" else "")
            + cfg.get("suffix", ""))
-    os.makedirs(f"{HERE}/loci", exist_ok=True)
-    fig.savefig(out + ".png", dpi=165, bbox_inches="tight")
-    fig.savefig(out + ".pdf", bbox_inches="tight")
+    os.makedirs(lib.DISSECTION_LOCI, exist_ok=True)
+    lib.save_unlinked(fig, out + ".png", dpi=165, bbox_inches="tight")
+    lib.save_unlinked(fig, out + ".pdf", bbox_inches="tight")
     print(f"  wrote {out}.png/.pdf")
 
 

@@ -1,6 +1,6 @@
 # pangenie_genotyping — building the 231-founder haploid panel VCF
 
-Genotypes the **153 short-read founders** (no long-read assembly) with PanGenie,
+Genotypes the **153 short-read founders** (no long-read founder assembly) with PanGenie,
 QCs and het-masks them. This is the **short-read genotyping side** of the panel:
 its per-side VCFs (under `data/v3qc_tmp/`) are the inputs that the `panel/arch3/`
 decomposition ingests (A2/A3) and re-merges by symbolic-ID into the production
@@ -31,39 +31,47 @@ launch_pangenie.sh → pangenie_one.sh          PanGenie genotype each founder �
    │
 merge_vcfs.sh                                 → data/merged/pangenie_151.vcf.gz
    │
-qc_pg_v4_filter.sh                            Step 2 merge (151 + 2 LOO) → v3qc_tmp/pangenie_153_raw.vcf.gz
+qc_pg_v4_filter.sh                            Step 2 merge (151 + 5772 + 9947) → v3qc_tmp/pangenie_153_raw.vcf.gz
    │
-build_v3qc_v2_phase_a.sh                      → v3qc_v2/{cactus_78_bi, pangenie_153_filled_bi}.vcf.gz
-   │                                            (v2 Phase B is superseded; v3 reuses ONLY these two Phase-A files)
-build_v3qc_v3_phase_a.sh                      het-mask → v3qc_v3/pangenie_153_hetmasked_filled_bi.vcf.gz
-   │
-haploidize_pg_hetmasked.sh                    → pangenie_153_hetmasked_haploid.vcf.gz
-   │
-build_v3qc_v3_phase_b.sh                      merge cactus_78_bi + hetmasked_haploid; re-decompose; drop AC=0
-   │                                            → v3qc_v3/founders_231_v3qc_v3.vcf.gz
-haploidize_v3qc_v3_vcf.sh                     → founders_231_v3qc_v3.haploid.vcf.gz   ← SUPERSEDED naive-norm merge (archived; arch3 re-merges the v3qc_tmp side VCFs instead)
+(chain ends here — the v3qc_v2/v3 `bcftools norm -m -any` steps were DELETED 2026-10-01)
 ```
 
-The **production** 231-founder panel VCF is built downstream by `panel/arch3/`
-(symbolic-ID merge of the `v3qc_tmp/` side VCFs) → `merged_231_chr{N}_final.vcf.gz`.
+> **There is only ONE biallelic conversion in this project, and it is not here.**
+> `pangenie_153_raw.vcf.gz` is **multi-allelic**; `panel/arch3/` (A2/A3) converts it with the
+> HPRC symbolic-ID scripts (`annotate_vcf.py` + `convert-to-biallelic.py`). The old
+> `bcftools norm -m -any` route produced `*_bi.vcf.gz` / `founders_231_v3qc_v3.*`, which
+> nothing read; those scripts and outputs are gone. See `panel/arch3/README.md` for why
+> alignment-based decomposition loses up to ~99% of carriers at some sites.
+
+The **production** 231-founder panel VCF is built downstream by `panel/arch3/`, which
+decomposes each multi-allelic side VCF to biallelic by symbolic ID and then merges them
+→ `merged_231_chr{N}_final.vcf.gz`.
 The `founders_231_v3qc_v3.haploid.vcf.gz` produced by the last step above is the
 old single-VCF `norm -m -any` merge, retained for provenance only.
 
-### Cactus side (78 founders) and the 151 → 153 count
+### Long-read side (78 founders) and the 151 → 153 count
 
-The chain above is the **short-read (PanGenie) side**. The **cactus side**
-(`data/v3qc_tmp/cactus_78.vcf.gz`, consumed by `build_v3qc_v2_phase_a.sh`) is the
-80-assembly minigraph-cactus pangenome VCF subset to drop the two duplicate
-assemblies (5772, 9947) → 78 founders. That subset step is preserved in
-`scripts/archive/build_v3qc_merged.sh` (Step 1); it is not re-run by the current
-chain (the `cactus_78.vcf.gz` it produced is reused as an input).
+The chain above is the **short-read (PanGenie) side**. The **long-read side**
+(`data/v3qc_tmp/cactus_78.vcf.gz`, consumed by `panel/arch3/` jobA3) is made in
+`panel/graph/`: `subset_longread_founders.sh` subsets the 135-assembly graph VCF
+to the 80 assemblies of GrENE-net founders (`data/merged/cactus_pang69_1001g.vcf.gz`;
+the "pang69" in the name is historic, the graph is the 135-assembly pang_135) and
+then drops 5772 and 9947 → 78 long-read founders, recomputing the INFO tags for
+each subset. Why 5772 and 9947 were dropped as long-read founders is in
+`panel/graph/README.md`.
 
 The PanGenie side genotypes **151** founders (the `pangenie_151` set, which
 already includes 100001/100002 via the xwu-BAM path in `preprocess_one.sh`);
-`qc_pg_v4_filter.sh` then GQ≥20-masks those and merges in **2** leave-one-out
-genotyped founders — **5772 and 9947** (`data/loo_genotyped/{5772,9947}_genotyping.vcf.gz`)
-— at its Step-2 merge → the **153** short-read founders. 78 cactus + 153 PG =
-the 231-founder panel.
+`qc_pg_v4_filter.sh` then GQ≥20-masks those and merges in **5772 and 9947**
+(`data/loo_genotyped/{5772,9947}_genotyping.vcf.gz`) at its Step-2 merge → the
+**153** short-read founders. 5772 and 9947 were genotyped from their short reads
+by PanGenie against the full 135-assembly index (`pangenie_loo_one.sh`), not
+leave-one-out; `loo_genotyped/` is only where that script writes. 78 long-read +
+153 short-read = the 231-founder panel.
+
+Three short-read founders have the same accession in the graph under another ID:
+7273 (No-0) as 7275 (assembly 100765), 7067 (Ct-1) as 6910 (assembly 100645), and
+265 (PYL-6) as the pang_69 assembly Pyl-1; 7275 and 6910 are not panel founders.
 
 ## Validation (kept, off the build chain)
 
@@ -88,9 +96,11 @@ conda-env / scratch paths near the top of each script; edit those or place
 equivalents on `$PATH`. External inputs to supply:
 - the cactus pangenome VCF + GFA, and the TAIR10 reference;
 - ENA fastqs for the 151 short-read founders;
-- the **cactus assembly-ID → 1001G-ID rename map** (`$SAMPLE_RENAME`, required by
-  `merge_vcfs.sh` and `pangenie_loo_one.sh` to subset/reheader the 80 cactus
-  founders; two columns, `assembly_id`↦`ecotype_id`).
+- the **graph assembly-ID → accession-ID rename map** (`$SAMPLE_RENAME`, required by
+  `pangenie_loo_one.sh`; two columns, `assembly_id`↦`ecotype_id`). Its default
+  `data/cactus_sample_rename.txt` is missing; the same 82 rows are columns 1 and 3 of
+  `../../data/sv_panel_to_accession_id.tsv`
+  (`awk -F'\t' 'NR>1{print $1"\t"$3}'`), which `panel/graph/subset_longread_founders.sh` uses.
 
 ## `scripts/archive/`
 
@@ -102,3 +112,8 @@ missingness/MAC-filter experiments (`build_v3qc_{lowmiss,nomiss,nomac_f50}_vcf.s
 `count_pg_missingness*.sh`, `count_no_pgmac_missingness.sh`,
 `count_mac_on_correct_v2.py`), a one-off v2-index builder
 (`build_pangenie_index_v3qc_v2.sh`), and the dead `build_cn_from_pangenie.sh`.
+
+`panel/archive_longread_side/` (2026-10-23) holds the original three-step `merge_vcfs.sh`
+(its long-read step A is now `panel/graph/subset_longread_founders.sh`, its v1 merge
+step C is superseded), `README_GOLDEN_STANDARD.md` and the unused v1/v3qc outputs that
+were in `data/merged/` and `data/v3qc_tmp/` (see its README and MANIFEST.csv).

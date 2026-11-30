@@ -12,9 +12,9 @@ live at the project root.
 | `FOUNDER_NORMALIZATION_FIX.md` | The per-founder M-step normalization fix (`--normalize per_founder`, full-panel Kf_w) that stopped the global-mode founder-h collapse; supersedes ω_k=1/m_b for the selfing production path. |
 | `EM_UNIT_CHOICE_AND_NONIDENTIFIABILITY.md` | Why `--unit chrom` is the production estimator (and `--unit ld` collapses in low-diversity blocks); EM non-identifiability and the no-prior decision. |
 | `RERUN_AFTER_FIX.md` | Re-run checklist for regenerating all downstream outputs after the per_founder + Kf_w fix (now landed in `analysis/grenenet_selection/rerun_kfw_hb`). |
-| `INVESTIGATION_CN_VAR_DECOMPOSITION.md` | Why production switched to the arch decomposition (annotate_vcf + convert-to-biallelic) instead of `bcftools norm -m -any` for var_pa. |
+| `INVESTIGATION_CN_VAR_DECOMPOSITION.md` | (Historical, 2026-05-19.) Why production switched to the arch decomposition (annotate_vcf + convert-to-biallelic) instead of `bcftools norm -m -any` for var_pa. |
 | `PIPELINE_FASTQ_PREPROCESSING.md` | Read-side FASTQ preprocessing pipeline (trim/dedup/QC) used upstream of genotyping. |
-| `MISSINGNESS_231PANEL.md` | F_MISSING characterization on the production 231-founder panel and its effect on AF estimates. |
+| `MISSINGNESS_231PANEL.md` | Per-class missingness (long-read vs short-read side, per chromosome) on the production arch3v2 panel and its effect on AF estimates. |
 | `SIMULATIONS_METHODS.md` | Methods-ready description of the pool-seq VISOR simulation framework (regime matrix, parameters, citations). |
 | `EXTERNAL_DEPENDENCIES.md` | What the gitignored `external/` dir must contain (upstream URLs + pinned commits) and which production step uses each — so a fresh clone can reconstruct it. |
 | `RESULTS_LOG.md` | Chronological numerical record (large file). Useful historical reference; not authoritative for current state — see `PIPELINE_STATE.md`. |

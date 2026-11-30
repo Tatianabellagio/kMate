@@ -5,7 +5,7 @@ B = f"{K}/benchmarks"
 HERE = f"{B}/simulations"
 POOLS = f"{HERE}/pools"            # one directory per simulated pool
 FITS = f"{HERE}/fits"              # one directory per fit (kMate or hapFIRE)
-RESULTS = f"{HERE}/results"        # scored tables read by the benchmark notebook
+RESULTS = f"{HERE}/results_arch3v2"   # scored tables read by the benchmark notebook (results/ = the arch3 run)
 LOGS = f"{HERE}/logs"
 
 ENV = "/global/home/users/tbellg/miniforge3/envs/kmate/bin"
@@ -23,12 +23,13 @@ CHROM = "Chr1"
 # truth: the variant panels the per-record truth is computed on.
 # kMate's pools come from the panel's genomes (indels and SVs included); hapFIRE's from its own GrENE-Net SNP-only genomes
 # (TAIR10 coordinates, no chains), scored against its panel (hapfire_vcf). Same order and seed: both tools get the same
-# founders.
-P231_ORDER = f"{K}/data/kmer_pa_231_arch3_filt2inv/kmer_pa_Chr1.meta.npz"
+# founders. The 231-founder panel is arch3v2 (panel/arch3v2/README.md); every name that depends on it says arch3v2, so
+# its pools, fits and results never mix with those of the arch3 panel the benchmarks ran on before.
+P231_ORDER = f"{K}/data/kmer_pa_231_arch3v2_filt2inv/kmer_pa_Chr1.meta.npz"   # same founder order as arch3's (asserted when built)
 P78_ORDER = f"{B}/p80/data/kmer_pa_p78_raw/kmer_pa_Chr1.meta.npz"
 FOUNDER_SETS = {
-    "p231": dict(genomes=f"{B}/p231/fastas_231n", chains=True, order=P231_ORDER, truth=["p231"]),
-    "p78": dict(genomes=f"{B}/p80/fastas_78n", chains=True, order=P78_ORDER, truth=["p78", "p231"]),
+    "arch3v2": dict(genomes=f"{B}/p231/fastas_231n_arch3v2", chains=True, order=P231_ORDER, truth=["arch3v2"]),
+    "p78": dict(genomes=f"{B}/p80/fastas_78n", chains=True, order=P78_ORDER, truth=["p78", "arch3v2"]),
     "greneNet231": dict(genomes=f"{B}/vs_hapfire/greneNet_fastas", chains=False, order=P231_ORDER, truth=[],
                         hapfire_vcf=f"{B}/vs_hapfire/work/greneNet_chr1.vcf.gz"),
     "greneNet78": dict(genomes=f"{B}/vs_hapfire/greneNet_fastas", chains=False, order=P78_ORDER, truth=[],
@@ -37,15 +38,15 @@ FOUNDER_SETS = {
 
 # Variant panels: <prefix>.{var_pa,var_called,meta}.npz, and the r2 >= 0.1 LD blocks used by `--unit ld`.
 VARIANT_PANELS = {
-    "p231": dict(prefix=f"{K}/panel/arch3/chr1/var_pa_231_arch3_chr1", ld_blocks=f"{B}/p231/data/ld_blocks_r2_0.10_Chr1.tsv"),
+    "arch3v2": dict(prefix=f"{K}/panel/arch3v2/chr1/var_pa_231_arch3v2_chr1",
+                    ld_blocks=f"{B}/p231/data/ld_blocks_arch3v2_r2_0.10_Chr1.tsv"),
     "p78": dict(prefix=f"{B}/p80/data/var_pa_p78", ld_blocks=f"{B}/p80/data/var_pa_p78.ld_blocks_r2_0.10_Chr1.tsv"),
 }
 
 # k-mer panels (<prefix>_Chr1.kmer_pa.npz). "filt" = the private k-mer filter (k-mers carried by 2 to F-1 founders).
 KMER_PANELS = {
-    "p231": f"{K}/data/kmer_pa_231_arch3_filt2inv/kmer_pa",              # production
-    "p231_unfilt": f"{B}/p231/data/kmer_pa_p231/kmer_pa",                # founder-type figure: every k-mer ...
-    "p231_filt": f"{B}/p231/data/kmer_pa_p231_filt2inv/kmer_pa",         # ... and the same panel filtered
+    "arch3v2": f"{K}/data/kmer_pa_231_arch3v2_filt2inv/kmer_pa",            # production (also the founder-type "filtered" arm)
+    "arch3v2_unfilt": f"{B}/p231/data/kmer_pa_arch3v2_unfilt/kmer_pa",      # founder-type figure: the same panel, every k-mer
     "p78_unfilt": f"{B}/p80/data/kmer_pa_p78_raw/kmer_pa",
     "p78_filt": f"{B}/p80/data/kmer_pa_p78_filt2inv/kmer_pa",
 }

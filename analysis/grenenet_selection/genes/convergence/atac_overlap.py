@@ -11,29 +11,34 @@ Drive's ATAC-seq_multitissue.csv was derived from. Replicates intersected within
 flower / leaf / root / shoot, then the four tissues unioned. 99,332 disjoint peaks,
 17.19 Mb = 14.4% of the nuclear genome; `num` = in how many tissues the peak was called.
 
-Candidates: the pooled Bonferroni non-SNP hits (results/variants_classified.csv, sv +
-smallindel; MNPs excluded as substitutions -- they change no length and the ATAC question
-is about the same variant class the rest of this layer uses).
+Candidates: the v2 GEA units (results{lib.VSUF}/candidate_list_v2_events_cr50/v2_variants_classified.csv,
+sv + smallindel; MNPs excluded as substitutions -- they change no length and the ATAC question
+is about the same variant class the rest of this layer uses). One row per `unit`: a short-indel
+record, or for an SV a Truvari EVENT, whose footprint is its representative member (the
+chrom/pos/ref_len/alt_len of the v2 table), as in v2/layer_atac.py. MAF = gea_MAF (gen-9
+pool-mean); the v2 list has no GWAS arm.
 
-Background: results/repeat_variants_background_v2.csv.gz, built by build_repeat_variants.py
--- every panel indel/SV record with seed-mix p0 MAF > 0.05, i.e. approximately the set the
-GEA could have found. Reused rather than rebuilt so "testable" means the same thing here as
-it does there.
+Background: every unit the production GEA tested -- tile_cr50 lfmm_nonsnp_gen9_bio1.csv (one
+row per unit, MAF >= 0.05 and founder call rate >= 0.50, the same filters the candidates
+passed; SV = |dlen| > 50, as in v2/layer_atac.py). Every candidate unit is in it.
 
 Three things the test has to survive, in increasing order of how much they hurt:
 
-1. COMPOSITION. Candidates are 15% SV against 5% in the background, and are shifted in MAF.
+1. COMPOSITION. Candidates are 16% SV against 4% in the background, and are shifted in MAF.
    Both correlate with overlap. Matched on vclass x MAF bin x |size| bin.
-2. LD. The 2,469 candidates are not 2,469 independent draws -- they pile into haplotype
+2. LD. The 1,734 candidates are not 1,734 independent draws -- they pile into haplotype
    blocks, so a per-variant Fisher test is anti-conservative in exactly the way this
    project keeps getting burned by. The unit of the headline test is the LOCUS (200 kb
    collapse, as in build_convergence.add_loci), not the variant.
 3. CIRCULARITY. ATAC peaks concentrate at promoters, and the candidate set is promoter-rich
-   (743/2,469). "Candidates are in open chromatin" could just be "candidates are in
+   (545/1,734). "Candidates are in open chromatin" could just be "candidates are in
    promoters". Reported stratified by region as well, which is the non-circular version:
    among promoter variants only, are candidates still more often in a peak?
 
-Env: kmate. Compute node, ~1 min. Writes results/atac_overlap{,_candidates}.csv.
+Env: kmate. Compute node, a few min (the permutation). Writes results{lib.VSUF}/atac_overlap.csv (one row
+per candidate unit: the v2_variants_classified columns + maf, abs_size, the atac_* overlap
+columns and locus). `load_peaks` / `peak_overlap` are library code for v2/layer_atac.py,
+v2/locus_data.py, atac_enrich.py, plot_atac.py, audit_candidate.py and the per-gene scripts.
 """
 from __future__ import annotations
 import os, sys
@@ -43,7 +48,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 GEA = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, GEA); sys.path.insert(0, HERE)
 
-OUT = f"{HERE}/results"
+import lib                                                       # noqa: E402
+
+OUT = lib.CONV_RESULTS          # results{lib.VSUF}: the panel version's (KMATE_PANEL; arch3 = results/)
+V2 = lib.V2_LIST
+TILE = lib.GEA_TILE             # tile_cr50{lib.VSUF}
 ATAC = ("/global/scratch/projects/fc_moilab/weiwei/synthetic_evolution/"
         "ATAC-seq/ATAC-seq_multitissue.bed")
 TISSUES = ["flower", "leaf", "root", "shoot"]
@@ -130,9 +139,9 @@ def main():
           f"({100*tot/119.7e6:.1f}% of the nuclear genome)\n")
 
     # ---- candidates ----------------------------------------------------------------------
-    V = pd.read_csv(f"{OUT}/variants_classified.csv")
+    V = pd.read_csv(f"{V2}/v2_variants_classified.csv")
     C = V[V.vclass.isin(["sv", "smallindel"])].copy().reset_index(drop=True)
-    C["maf"] = C.gea_MAF.fillna(C.gwas_maf)
+    C["maf"] = C.gea_MAF
     C["abs_size"] = C["size"].abs()
     C = pd.concat([C, peak_overlap(peaks, C.chrom, C.pos, C.ref_len)], axis=1)
     C["locus"] = add_locus(C)
@@ -141,13 +150,17 @@ def main():
           f"in {C.locus.nunique():,} loci")
 
     # ---- background ----------------------------------------------------------------------
-    B = pd.read_csv(f"{OUT}/repeat_variants_background_v2.csv.gz",
-                    usecols=["chrom", "pos", "ref_len", "alt_len", "maf", "size", "vclass",
-                             "in_cds"])
+    B = pd.read_csv(f"{TILE}/lfmm_nonsnp_gen9_bio1.csv",
+                    usecols=["unit", "chrom", "pos", "ref_len", "alt_len", "MAF", "dlen"])
+    B = B.rename(columns={"MAF": "maf", "dlen": "size"})
+    B["vclass"] = np.where(B["size"].abs() > 50, "sv",
+                           np.where(B.alt_len == B.ref_len, "mnp", "smallindel"))
+    B = B[B.vclass != "mnp"].reset_index(drop=True)
     B = pd.concat([B, peak_overlap(peaks, B.chrom, B.pos, B.ref_len)], axis=1)
     B["abs_size"] = B["size"].abs()
-    print(f"background: {len(B):,} testable indel/SV records "
-          f"({(B.vclass=='sv').sum():,} SV)\n")
+    print(f"background: {len(B):,} GEA-tested indel/SV units "
+          f"({(B.vclass=='sv').sum():,} SV events); candidates in it: "
+          f"{C.unit.isin(B.unit).sum():,}/{len(C):,}\n")
 
     # ---- raw rates -----------------------------------------------------------------------
     print("== raw overlap with an ATAC peak ==")
@@ -162,15 +175,14 @@ def main():
 
     # ---- matched, locus-level permutation ------------------------------------------------
     # Only candidates that exist in the background's stratum space can be matched; the rest
-    # (mostly GWAS hits below the MAF>0.05 floor) are reported but not tested.
+    # (an unrepresented size) are reported but not tested.
     C["stratum"] = strata(C.vclass, C.maf, C.abs_size)
     B["stratum"] = strata(B.vclass, B.maf, B.abs_size)
     pool = {s: g.in_atac.values for s, g in B.groupby("stratum")}
     ok = C.stratum.isin(pool).values & C.maf.notna().values
     T = C[ok]
     print(f"\n== matched permutation ==\n{len(T):,}/{len(C):,} candidates have a matched "
-          f"background stratum ({(~ok).sum()} without: MAF below the GEA floor or an "
-          f"unrepresented size)")
+          f"background stratum ({(~ok).sum()} without: an unrepresented size)")
 
     # statistic: mean over LOCI of the within-locus overlap rate (each locus weighs 1)
     loci = T.groupby("locus")

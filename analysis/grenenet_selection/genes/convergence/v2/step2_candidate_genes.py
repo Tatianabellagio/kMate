@@ -5,8 +5,9 @@ Same logic as `build_convergence.py` (classify every pooled variant at its OWN p
 gene it lands in or its promoter; aggregate per gene; E1/E2 -> one gated GEA line; physical loci) with the GWAS pool, the cross-scan
 union and the `E3/E4 / L_gwas / L_cross` lines REMOVED -- not just left empty. There is no `gwas_*` column anywhere in the output.
 
-Input : results/candidate_list_v2_events_cr50/gea_pool.csv   (step 1; one row per UNIT: short-indel/MNP record or SV event)
-Output (all in results/candidate_list_v2_events_cr50/, `v2_` prefixed so a file name never collides with the old list):
+Input : results{lib.VSUF}/candidate_list_v2_events_cr50/gea_pool.csv   (KMATE_PANEL; '' = arch3, '_arch3v2')
+          (step 1; one row per UNIT: short-indel/MNP record or SV event)
+Output (all in results{lib.VSUF}/candidate_list_v2_events_cr50/, `v2_` prefixed so a file name never collides with the old list):
   v2_variants_classified.csv  every pooled unit with its genomic context
   v2_candidate_genes.csv      one row per gene a pooled unit lands in or beside; GEA evidence only
   v2_gea_gated_genes.csv      genes with the gated GEA line (recurrent over >= 2 climate clusters AND a clean axis), annotated
@@ -20,8 +21,9 @@ import numpy as np, pandas as pd
 
 HERE = os.path.dirname(os.path.abspath(__file__)); CONV = os.path.dirname(HERE)
 sys.path.insert(0, CONV); sys.path.insert(0, os.path.abspath(os.path.join(CONV, "..", "..")))
+import lib                                                       # noqa: E402
 import build_convergence as bc                                  # noqa: E402  (helpers only: classify module, loci, annotation)
-V2 = os.path.join(CONV, "results", "candidate_list_v2_events_cr50")
+V2 = os.environ.get("V2_DIR", os.path.join(CONV, f"results{lib.VSUF}", "candidate_list_v2_events_cr50"))   # V2_DIR: run on another pool (e.g. hidden variants)
 
 
 def load_gea_pool() -> pd.DataFrame:

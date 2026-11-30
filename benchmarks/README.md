@@ -24,9 +24,6 @@ Every dir below has its own `README.md` with the question it answers.
 | `simulations/` | **every pool and fit of the paper's kMate figures** (run table, simulator, fit runner, scorer) |
 | `p231/` | inputs of the production 231-founder panel benchmarks (founder genomes, k-mer panels) |
 | `p80/` | inputs of the long-read (78-founder) panel benchmarks (founder genomes and chains, 78-founder panels) |
-| `founder_h_accuracy/` | founder-mixture `h` recovery (most sensitive to estimator internals) |
-| `founder_h_imbalance/` | is the private-k-mer filter still needed post-normalization? |
-| `founder_h_uncertainty/` | closed-out: `h` error is identifiability bias, not sampling variance |
 | `unit_localonly_p231/` | local-only window fitting + the block floor derivation |
 | `unit_ldblock_window/` | ⚠️ window-mode block-size sweep — pre-refresh, see its README |
 | `realdata_outcross/` | outcrossed real-data application |
@@ -43,7 +40,7 @@ Every dir below has its own `README.md` with the question it answers.
 | dir | what it is |
 |---|---|
 | `kmate_output_store/` | shared per-pool kMate output store (~11 GB) — ⚠️ pre-refresh, see its README |
-| `archive/` | superseded and invalidated work, each with a README saying why (`scripts_before_simulations_2026-10-17/`: what `simulations/` replaced, with `MANIFEST.csv`) |
+| `archive/` | superseded and invalidated work, each with a README saying why: `scripts_before_simulations_2026-10-17/` (what `simulations/` replaced) and `founder_h_2026-10-21/` (the three founder-`h` studies), each with `MANIFEST.csv` |
 
 ### The one rule worth repeating
 

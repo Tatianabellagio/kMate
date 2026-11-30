@@ -2,7 +2,7 @@
 
 How the three functional tracks in the MOI-LAB zoom-Manhattan figures are built, and what
 changes when we apply them to our non-SNP candidates. Written 2026-09-17 from the shared
-Drive sources (`MOI-LAB/PROJECTS/syntheticevolution/`), for the kMate GrENE-Net candidates
+Drive sources (`MOI-LAB/PROJECTS/syntheticevolution/`), for the kMate GrENE-net candidates
 in `results/screen_visual_review_round2.csv`.
 
 Upstream files read (Drive):

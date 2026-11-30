@@ -39,13 +39,15 @@ them per "Prerequisites" below):
   *same* graph but lack the IDs), so `convert-to-biallelic` has IDs to match on. Custom
   because `bcftools annotate -c INFO/ID` corrupts the angle-bracketed graph-node IDs.
 
-**Inherited limitation:** the atomic catalog from `annotate_vcf` is itself built with
-`vcfwave` internally, so ~0.8% of atomic variants are missing (this is the Arch-3 fallback
-caveat from the investigation doc, accepted for production). The Arch-1 graph-native path
-(`vg deconstruct -a -e` + `resolve-nested-genotypes`) would close that gap and is the
-documented upgrade path.
+**Catalogue method (checked 2026-10-24):** `annotate_vcf.py` (genotyping-pipelines prepare-vcf-MC, md5-identical to
+upstream f77d927) decomposes each bubble by aligning node traversals against the reference traversal; it does NOT use
+`vcfwave`, and its input is the Minigraph-Cactus clipped, vcfbub-filtered VCF plus the GFA, as upstream requires. A
+rerun of the upstream script on Chr5:1-2 Mb reproduces our catalogue exactly (88,896 records, 133,549 atoms, identical
+IDs, alleles and genotypes). The earlier note here ("built with vcfwave, ~0.8% of atomic variants missing") was wrong:
+0.8% is the pantree paper's figure for HPRC's vcfwave release. The method's own limits: undecomposable alleles are kept
+whole, back-edge nodes are skipped, atoms with identical sequence are deduplicated.
 
-## Pipeline DAG (Chr1 production; scripts in `chr1/`)
+## Pipeline DAG (the arch3 build, previous panel; Chr1 scripts in `chr1/` are the templates for Chr2-5)
 
 ```
                           A1  annotate_vcf  (135-sample pangenome VCF + GFA)
@@ -120,14 +122,9 @@ Use **open-loop** truth only (FASTA-lookup / independent estimators). Do **not**
 against `compute_recomb_truth.py`, which reads the same `var_pa` and so cannot see a
 decomposition bug (investigation doc §3, §7).
 
-`jobA7_compare_vs_hapfire.sh` is the kept open-loop check: it joins kMate per-SNP AF
-against an **independent** estimator (xwu's hapFIRE on the 1001G SNP catalog) on the
-4-tuple `(chrom, pos, ref, alt)` — joining on `pos` alone manufactures off-diagonal
-scatter at multi-allelic split records. Its `NEW` input is a per-sample AF TSV (from the
-production driver `src/per_sample_per_chrom.py`, or the archived `jobA6`). The hapFIRE
-AF + panel VCF are external inputs; the optional prior-generation baseline (`OLD`,
-`old_meta_path`) lives in the repo's gitignored `scratch/`/`data/` and the script
-degrades gracefully if absent. Headline result on SEEDMIX_S1 / Chr1 (518,570 shared SNPs):
+The open-loop check against the old v3qc_v3 panel (`jobA7_compare_vs_hapfire.sh`) was
+removed 2026-10-01 along with that panel; arch3 has superseded it and the comparison is
+no longer meaningful.
 
 | panel | MAE vs hapFIRE | \|Δ\|>0.10 |
 |---|---|---|

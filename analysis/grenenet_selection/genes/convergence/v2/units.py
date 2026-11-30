@@ -2,7 +2,8 @@
 """Shared unit helpers for the NEW (v2) candidate list: every evidence layer keys on the integer `unit` id.
 
 A unit is a short-indel / MNP record or, for SVs, a Truvari EVENT (nonsnp_event_units.npz, built by
-r1_sv_negative_selection/_build_event_units.py). `unit` is the row index in that file and the `unit` column of tile_cr50 / gea_pool.
+r1_sv_negative_selection/_build_event_units.py). `unit` is the row index in that file and the `unit` column of tile_cr50{lib.VSUF} / gea_pool
+(lib.SV_ADAPTIVE: the panel version's event units; unit ids are NOT comparable between panel versions).
 
   info(units)            DataFrame: unit, chrom, pos, ref_len, alt_len, dlen, n_members, n_carriers, n_called, rep_row, rep_col
   member_rows(unit)      af_store (index_nonsnp) rows of the unit's member records, in record order
@@ -23,7 +24,7 @@ GEA = os.path.abspath(os.path.join(CONV, "..", ".."))
 sys.path.insert(0, GEA)
 import lib                                                      # noqa: E402
 
-UNITS_NPZ = f"{GEA}/r1_sv_negative_selection/results/sv_adaptive/nonsnp_event_units.npz"
+UNITS_NPZ = f"{lib.SV_ADAPTIVE}/nonsnp_event_units.npz"           # the panel version's event units (KMATE_PANEL)
 CHROMS = ["Chr1", "Chr2", "Chr3", "Chr4", "Chr5"]
 _cache: dict = {}
 
@@ -43,7 +44,7 @@ def _store_index():
         o = 0
         for c in CHROMS:
             n = int((ch == c).sum())
-            base = f"{lib.PROJ}/panel/arch3/{c.lower()}/var_pa_231_arch3_{c.lower()}"
+            base = lib.var_pa_prefix(c)
             m = np.load(f"{base}.meta.npz", allow_pickle=True)
             prl = m["ref_len"].astype(np.int64); pal = m["alt_len"].astype(np.int64)
             panel = np.where(~((prl == 1) & (pal == 1)))[0]
@@ -112,7 +113,7 @@ def carrier_matrix(units):
         c, k = panel_cols(member_rows(u))
         per_chrom.setdefault(str(c[0]), []).append((j, k))
     for c, items in per_chrom.items():
-        base = f"{lib.PROJ}/panel/arch3/{c.lower()}/var_pa_231_arch3_{c.lower()}"
+        base = lib.var_pa_prefix(c)
         N = len(meta[c]["pos"])
         need = np.unique(np.concatenate([k for _, k in items]))
         remap = np.full(N, -1, np.int64); remap[need] = np.arange(need.size)

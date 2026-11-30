@@ -68,13 +68,13 @@ def main():
         pos = meta["pos"].astype(np.int64); rl = meta["ref_len"].astype(np.int64)
         al = meta["alt_len"].astype(np.int64); dl = al - rl
         vp = sp.load_npz(f"{base}.var_pa.npz").tocsc(); vc = sp.load_npz(f"{base}.var_called.npz").tocsc()
-        ctx = sc.context(IV, np.full(pos.size, C, dtype=object), pos, pos + np.maximum(rl - 1, 0))
+        ctx = sc.locate(IV, np.full(pos.size, C, dtype=object), pos, rl, al, meta["ref"], meta["alt"])
         for kind, m in (("snp", (rl == 1) & (al == 1) & (rng.random(pos.size) < SNP_KEEP)),
                         ("indel", (np.abs(dl) >= 1) & (np.abs(dl) <= SV_BP) & ~((rl == 1) & (al == 1)))):
             cols = np.where(m)[0]
             P = (vp[:, cols] > 0).tocsc(); Q = (vc[:, cols] > 0).tocsc()
             c = np.asarray(P.sum(0)).ravel(); k = np.asarray(Q.sum(0)).ravel()
-            ok = np.where((k >= CALL_MIN * N) & (c >= MIN_CAR))[0]
+            ok = np.where((k >= CALL_MIN * N) & (np.minimum(c, k - c) >= MIN_CAR))[0]
             P, Q = P[:, ok], Q[:, ok]
             put(kind, P, Q, c[ok], np.asarray(P[GC].sum(0)).ravel(), np.asarray(P[GW].sum(0)).ravel(), ctx[cols][ok])
         if UNIT == "allele":
@@ -82,7 +82,7 @@ def main():
                 cols = np.where(m)[0]
                 P = (vp[:, cols] > 0).tocsc(); Q = (vc[:, cols] > 0).tocsc()
                 c = np.asarray(P.sum(0)).ravel(); k = np.asarray(Q.sum(0)).ravel()
-                ok = np.where((k >= CALL_MIN * N) & (c >= MIN_CAR))[0]
+                ok = np.where((k >= CALL_MIN * N) & (np.minimum(c, k - c) >= MIN_CAR))[0]
                 P, Q = P[:, ok], Q[:, ok]
                 put(kind, P, Q, c[ok], np.asarray(P[GC].sum(0)).ravel(), np.asarray(P[GW].sum(0)).ravel(), ctx[cols][ok])
             print(f"[{C}] done", flush=True)
@@ -100,7 +100,7 @@ def main():
             for j in range(cols.size - 1, -1, -1):
                 first[li[j]] = j
             bctx = ctx[cols[first]]
-            ok = np.where((k >= CALL_MIN * N) & (c >= MIN_CAR))[0]
+            ok = np.where((k >= CALL_MIN * N) & (np.minimum(c, k - c) >= MIN_CAR))[0]
             P, Q = Pf[:, ok], Qf[:, ok]
             put(kind, P, Q, c[ok], np.asarray(P[GC].sum(0)).ravel(), np.asarray(P[GW].sum(0)).ravel(), bctx[ok])
         print(f"[{C}] done", flush=True)

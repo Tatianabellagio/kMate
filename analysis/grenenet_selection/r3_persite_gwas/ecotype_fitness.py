@@ -44,8 +44,8 @@ import pandas as pd
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 import lib
 
-OUT = f"{lib.GEA}/r3_persite_gwas/results/ecotype_fitness"
-CACHE = f"{OUT}/sample_global_h.npz"
+OUT = lib.FITNESS_DIR                     # KMATE_PANEL: arch3 -> results/ecotype_fitness, arch3v2 -> results/ecotype_fitness_arch3v2
+CACHE = f"{OUT}/sample_global_h.npz"      # per panel version: arch3v2 never reuses the arch3 cache
 CHROMS = [f"Chr{i}" for i in range(1, 6)]
 SURV = "/global/home/users/tbellg/scratch/grene/data/survival.csv"
 GENS_CENSUS = (1, 2, 3, 4, 5)

@@ -41,6 +41,19 @@ FAINT = "#BFBFBF"       # context points
 COLD, WARM = "#2166AC", "#B2182B"
 TEMP = LinearSegmentedColormap.from_list("temp", ["#2166AC", "#89B3D4", "#F4E7E3",
                                                   "#D98C7A", "#B2182B"])
+# garden climate: one colour scale per axis across the project. Temperature axes (and pc1 / pc3) cold -> warm, the rest
+# dry -> wet; range = the 31 gardens (lib.climate_range).
+DRYWET = LinearSegmentedColormap.from_list("dry_wet", ["#A6611A", "#DFC27D", "#80CDC1", "#018571"])
+TEMP_AXES = {f"bio{i}" for i in range(1, 12)} | {"pc1", "pc3"}
+def climate_cmap(axis):
+    return TEMP if axis in TEMP_AXES else DRYWET
+def founder_norm(axis):
+    """founders' home climate: the same colour map as the gardens (climate_cmap), range = the 231 founders"""
+    import matplotlib.colors as mcol, lib
+    return mcol.Normalize(*lib.founder_range(axis))
+def climate_norm(axis):
+    import matplotlib.colors as mcol, lib
+    return mcol.Normalize(*lib.climate_range(axis))
 # statistical series, as the reference's LFMM / Binomial GLM / Kendall greens
 GREENS = ["#8CC98C", "#3F9B49", "#1B5E20"]
 # variant classes: SNPs are context, the non-SNP layer is the subject

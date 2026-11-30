@@ -1,22 +1,22 @@
 #!/bin/bash
 #SBATCH --job-name=gen_mat
 #SBATCH --account=co_moilab
-#SBATCH --partition=savio3_htc
+#SBATCH --partition=savio4_htc
 #SBATCH --qos=savio_lowprio
 #SBATCH --cpus-per-task=2
 #SBATCH --mem=16G
 #SBATCH --time=4:00:00
 #SBATCH --requeue
-#SBATCH --output=logs/gen_mat_%A_%a.out
-#SBATCH --error=logs/gen_mat_%A_%a.err
+#SBATCH --output=/global/scratch/projects/fc_moilab/tbellg/kmate/logs/gen_mat_%A_%a.out
+#SBATCH --error=/global/scratch/projects/fc_moilab/tbellg/kmate/logs/gen_mat_%A_%a.out
 
-# Rebuild analysis/grenenet_selection/common/results/gen_matrices/ from the on-cluster af_store.
+# Build analysis/grenenet_selection/common/results/gen_matrices{lib.VSUF}/ from the on-cluster af_store
+# (panel from KMATE_PANEL, default arch3v2 -> gen_matrices_arch3v2/; paths from lib only).
 # 9 array tasks = 3 generations x 3 kinds (snp, nonsnp, smallindel); each task
 # writes ONE gen{g}_{kind}_af.npy. Idempotent: a task whose output already
 # exists with the right shape is skipped, so preempted tasks resume cleanly.
 #
-# Partition note: savio4_htc (moilab condo) was DOWN/maintenance at build time,
-# so this targets savio3_htc at savio_lowprio (preemptible; --requeue resumes).
+# savio_lowprio is preemptible; --requeue resumes (tasks are idempotent).
 #
 # Usage:
 #   sbatch --array=1-9%9 analysis/grenenet_selection/common/build_gen_matrices_array.sh
@@ -26,9 +26,8 @@
 #   gen: 1   1     1           2   2     2           3   3     3
 #   kind snp nonsnp smallindel snp nonsnp smallindel snp nonsnp smallindel
 
-set -uo pipefail
-cd /global/scratch/users/tbellg/kmate
-mkdir -p logs analysis/grenenet_selection/common/results/gen_matrices
+set -euo pipefail
+cd /global/scratch/projects/fc_moilab/tbellg/kmate
 PY=/global/home/users/tbellg/miniforge3/envs/kmate/bin/python
 
 GENS=(1 2 3)

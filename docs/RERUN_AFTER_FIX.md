@@ -5,6 +5,10 @@
 > `analysis/grenenet_selection/common/rerun_kfw_hb/{evolved,seedmix}`; the earlier pre-Kf_w
 > `rerun_perfounder` directory has been **deleted**. Paths below are updated to
 > `rerun_kfw_hb`; keep this doc as the checklist of what depends on what.
+>
+> **Update (2026-10-23):** `rerun_kfw_hb` holds the arch3-panel outputs (reproduction only). Since 2026-10-22 the
+> production cohort run is on the arch3v2 panel: `analysis/grenenet_selection/common/rerun_arch3v2/{seedmix,evolved}`
+> (`docs/PIPELINE_STATE.md` §0).
 
 **Trigger (2026-07-06).** kMate per-sample outputs are being regenerated under the fixed EM
 (`--normalize per_founder --kmer-weight uniform`, filt2inv, **global** mode) — see

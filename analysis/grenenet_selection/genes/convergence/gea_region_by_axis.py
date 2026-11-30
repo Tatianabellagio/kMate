@@ -2,14 +2,17 @@
 """Promoter deletions in the GEA's OWN results, axis by axis.
 
 Nothing here re-estimates an association. The input is the non-SNP GEA as it stands -- the
-per-record LFMM p-values in `wza_in_clq09_tile` for the 22 climate axes -- and the GEA's own
-significance call, reproduced exactly from build_gea_pool.py: per class x axis, MAF > 0.05 and
-a block, Bonferroni at 0.05 / n_records, a record counting as a hit on an axis if it clears
-that bar in any of the three class scans (sv, smallindel, and the pooled nonsnp).
+per-unit LFMM p-values in `tile_cr50` for the 22 climate axes (the 2026-09-30 re-run: MAF 0.05 +
+founder call rate 0.50; a unit is a short-indel record or, for SVs, a truvari event) -- and the
+GEA's own significance call, reproduced from build_gea_pool.py: per class x axis, MAF > 0.05 and
+a block, Bonferroni at 0.05 / n_units, a unit counting as a hit on an axis if it clears that bar
+in any of the three class scans (sv, smallindel, and the pooled nonsnp). The three scans are
+joined on the integer `unit` id (the sv and smallindel units partition the nonsnp units exactly),
+never on a coordinate key: 13 nonsnp units share (chrom, pos, ref_len, alt_len, MAF) with another.
 
-Region per record comes from results/gea_universe_regions.csv.gz: the SAME classifier the hits
-carry (dissection/screen_sig_blocks.classify), run on every tested record, with its own 1 kb
-promoter window and with the burden model's 2 kb one.
+Region per unit comes from results/gea_universe_regions.csv.gz (annotate_gea_universe.py): the SAME
+classifier the hits carry (dissection/screen_sig_blocks.classify, the project's location rule, 1 kb
+promoter window), one row per tested `unit`, joined on that integer id.
 
 Per axis, three views of whether promoter deletions carry more climate signal than other
 deletions, each stratified by size bin x MAF bin (Mantel-Haenszel), with 95% CIs from
@@ -27,7 +30,7 @@ is not tested: the saved GEA output carries p-values only, no effect sign.
 Axes are correlated (axis_clusters.py), so the 22 rows are not 22 independent tests; the
 per-axis Bonferroni column divides by 22 all the same.
 
-Writes results/gea_region_by_axis_{1kb,2kb}.csv (one per promoter window). env: kmate. Compute node.
+Writes results/gea_region_by_axis_1kb.csv. env: kmate. Compute node.
 """
 import os, sys
 import numpy as np, pandas as pd
@@ -35,10 +38,13 @@ from scipy.stats import chi2
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GEA = os.path.abspath(os.path.join(HERE, "..", ".."))
-LFMM = f"{GEA}/r2_gea_nonsnp/phase1_replication/results/multiaxis/wza_in_clq09_tile"
-OUT = f"{HERE}/results"
+# 2026-10-01: the re-run GEA (MAF 0.05 + founder call rate 0.50; SV/non-SNP on
+# truvari events). The pre-filter dir was wza_in_clq09_tile.
+sys.path.insert(0, GEA)
+import lib                                                       # noqa: E402
+LFMM = f"{GEA}/r2_gea_nonsnp/phase1_replication/results/multiaxis/tile_cr50{lib.VSUF}"   # the panel version's
+OUT = f"{HERE}/results{lib.VSUF}"
 AXES = [f"bio{i}" for i in range(1, 20)] + ["pc1", "pc2", "pc3"]
-KEY = ["chrom", "pos", "ref_len", "alt_len"]
 REPS = 1000
 SIZE_BINS = [0, 1, 9, 49, 499, np.inf]
 MAF_BINS = [0.05, 0.1, 0.2, 0.3, 0.5]
@@ -49,17 +55,17 @@ def axis_table(ax, regions, prom_col):
     N = pd.read_csv(f"{LFMM}/lfmm_nonsnp_gen9_{ax}.csv")
     N = N[(N.MAF > 0.05) & N.block.notna() & (N.block != "")].copy()
     N["hit"] = N.pval < 0.05 / len(N)
-    N["mafr"] = N.MAF.round(6)
     for cls in ("sv", "smallindel"):
         C = pd.read_csv(f"{LFMM}/lfmm_{cls}_gen9_{ax}.csv")
         C = C[(C.MAF > 0.05) & C.block.notna() & (C.block != "")]
-        s = C[C.pval < 0.05 / len(C)].assign(mafr=lambda d: d.MAF.round(6))[KEY + ["mafr"]]
-        s["_h"] = True
-        N = N.merge(s.drop_duplicates(), on=KEY + ["mafr"], how="left")
-        N["hit"] = N.hit | N._h.fillna(False).astype(bool)
-        N = N.drop(columns="_h")
+        assert C.unit.isin(N.unit).all(), f"{cls}: units missing from the nonsnp scan on {ax}"
+        N["hit"] = N.hit | N.unit.isin(set(C.unit[C.pval < 0.05 / len(C)]))
+    assert N.unit.is_unique
     N = N[N.ref_len != N.alt_len].copy()                    # MNPs: neither deletion nor insertion
-    N = N.merge(regions[["chrom", "pos", "ref_len", prom_col]], on=["chrom", "pos", "ref_len"], how="left")
+    n0 = len(N)
+    # join on the integer unit id, never on coordinates (14% of non-SNP records share chrom/pos/ref_len)
+    N = N.merge(regions[["unit", prom_col]], on="unit", how="left", validate="1:1")
+    assert len(N) == n0 and N[prom_col].notna().all(), "a tested unit has no region"
     N["deletion"] = N.ref_len > N.alt_len
     N["promoter"] = N[prom_col].eq("3_promoter")
     N["cds"] = N[prom_col].eq("1_CDS")

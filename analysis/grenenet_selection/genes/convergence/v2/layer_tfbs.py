@@ -5,6 +5,8 @@ Sequences come from the unit's representative record (units.rep_alleles); no siz
   --worker i --nworkers n   scan a slice -> tfbs/_summary_<i>.csv
   --merge                   -> v2_layer_tfbs.csv
 Scope: ftier in F3_UTR/F4_promoter, plus in_atac units among ftier F1..F6.
+Paths: results{lib.VSUF}/candidate_list_v2_events_cr50/ (KMATE_PANEL); alleles from the panel version's meta.npz (units.py),
+never from tfbs_turnover's arch3 VCF lookup (fetch_allele is replaced). Genome, motifs and FIMO are panel-independent.
 """
 import os, sys, glob, argparse, time
 import numpy as np, pandas as pd, pysam
@@ -13,8 +15,10 @@ sys.path.insert(0, HERE); sys.path.insert(0, CONV)
 import units as UN                                              # noqa: E402
 import tfbs_turnover as TF                                      # noqa: E402
 import repeat_context as RC                                     # noqa: E402
-R = f"{CONV}/results/candidate_list_v2_events_cr50"
+lib = UN.lib
+R = os.environ.get("V2_DIR", f"{CONV}/results{lib.VSUF}/candidate_list_v2_events_cr50")   # the panel version's (KMATE_PANEL); V2_DIR: another pool
 TF.OUT = f"{R}/tfbs"
+os.makedirs(TF.OUT, exist_ok=True)
 COLS = ["unit", "ftier", "target_gene", "tfbs_n_ref", "tfbs_lost", "tfbs_gained", "tfbs_lost_families", "tfbs_repeat_hits",
         "tfbs_lost_motifs", "tfbs_gained_motifs", "tfbs_n_families", "tfbs_sites_per_motif", "tfbs_tandem",
         "tfbs_redundant", "tfbs_microsat", "tfbs_repeat"]

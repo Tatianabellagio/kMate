@@ -85,12 +85,18 @@ KMER_WEIGHT=${KMER_WEIGHT:-uniform}   # DEFAULT uniform (no per-bubble weighting
 NORMALIZE=${NORMALIZE:-per_founder}   # EM M-step normalization: per_founder (fix, default) | global (legacy)
 CHROMS=${CHROMS:-"Chr1 Chr2 Chr3 Chr4 Chr5"}
 
-# Production matrices (2026-05-31, arch3 single-source — docs/PIPELINE_STATE.md §0):
-#   K_pa : in-house index + merged_231 VCF, filt2inv, N-on  (per-chrom under one prefix)
-#   V_pa : arch3 decomposition, per-chrom triplet (var_pa / var_called / meta)
-KMER_PA_PREFIX=${KMER_PA_PREFIX:-data/kmer_pa_231_arch3_filt2inv/kmer_pa}
-VAR_PA_DIR=${VAR_PA_DIR:-panel/arch3}
-VAR_PA_TAG=${VAR_PA_TAG:-var_pa_231_arch3}
+# Production matrices: the arch3v2 panel (production since 2026-10-22, panel/arch3v2/README.md):
+#   K_pa : in-house index + merged_231_chrN_kpa.vcf.gz, filt2inv, N-on  (per-chrom under one prefix)
+#   V_pa : arch3v2 decomposition, per-chrom triplet (var_pa / var_called / meta)
+# Override all three together (e.g. arch3: data/kmer_pa_231_arch3_filt2inv/kmer_pa, panel/arch3, var_pa_231_arch3);
+# overriding only one would fit one panel's K_pa against the other's var_pa (same founder order, so nothing would fail).
+KMER_PA_PREFIX=${KMER_PA_PREFIX:-data/kmer_pa_231_arch3v2_filt2inv/kmer_pa}
+VAR_PA_DIR=${VAR_PA_DIR:-panel/arch3v2}
+VAR_PA_TAG=${VAR_PA_TAG:-var_pa_231_arch3v2}
+case "$KMER_PA_PREFIX|$VAR_PA_DIR|$VAR_PA_TAG" in
+  *arch3v2*arch3v2*arch3v2*) ;;
+  *arch3v2*) echo "ERROR: K_pa and var_pa are from different panels ($KMER_PA_PREFIX | $VAR_PA_DIR | $VAR_PA_TAG)" >&2; exit 1 ;;
+esac
 
 # Where to put the transient per-sample k-mer DB. This is a SCALE-OUT tuning
 # knob, not part of the kMate method: the DB is unique + cold per sample, so on a

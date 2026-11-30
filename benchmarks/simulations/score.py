@@ -29,6 +29,7 @@ import config as C
 from runs import figures, AF_SCENARIOS, Pool
 
 KEY = ["chrom", "pos", "ref_len", "alt_len"]
+FT_ARM = {"arch3v2_unfilt": "unfilt", "arch3v2": "filt"}     # founder-type figure: every k-mer / production filter
 LONG_READ = set(open(C.LONG_READ).read().split())
 
 
@@ -93,13 +94,15 @@ def rmse(a, b):
 
 
 def h_metrics(est, truth, prefix):
-    """R2, RMSE, RMSE / sd(truth) (NaN when every founder has the same truth, e.g. the 231-founder pool) and founders
-    recovered (true pool members among the top-K estimates, K = pool members)."""
+    """R2, RMSE over every founder of the panel (absent ones have truth 0), RMSE over the pool members only, RMSE / sd(truth)
+    (NaN when every founder has the same truth, e.g. the 231-founder pool) and founders recovered (true pool members among
+    the top-K estimates, K = pool members)."""
     ss = ((truth - truth.mean()) ** 2).sum()
     flat = ss < (1e-6 * truth.mean()) ** 2 * len(truth)
     r = rmse(est, truth)
     k = int((truth > 0).sum())
     return {f"{prefix}_h_R2": np.nan if flat else 1 - ((est - truth) ** 2).sum() / ss, f"{prefix}_h_RMSE": r,
+            f"{prefix}_h_RMSE_members": rmse(est[truth > 0], truth[truth > 0]),
             f"{prefix}_h_RMSE_norm": np.nan if flat else r / truth.std(),
             f"{prefix}_n_found": int(len(set(np.argsort(-est)[:k]) & set(np.flatnonzero(truth > 0))))}
 
@@ -142,7 +145,7 @@ def af_scenarios():
     for name, pool in AF_SCENARIOS.items():
         fit = next(f for f in figures()["af_scenarios"] if f.pool == pool)
         truth, est = af(fit)
-        keep, _, cls, _ = site_filter("p231")
+        keep, _, cls, _ = site_filter("arch3v2")
         m = keep & np.isfinite(truth) & np.isfinite(est)        # truth undefined where no pool founder is called
         pd.DataFrame(dict(cls=cls[m], truth_af=truth[m], est_af=est[m])).to_csv(
             f"{C.RESULTS}/af_points_{name}.tsv.gz", sep="\t", index=False, float_format="%.5g")
@@ -151,7 +154,7 @@ def af_scenarios():
 
 
 def pool_size_depth():
-    keep, keep90, cls, _ = site_filter("p231")
+    keep, keep90, cls, _ = site_filter("arch3v2")
     snp = keep & (cls == "SNP"); snp90 = keep90 & (cls == "SNP")
     fits = figures()["pool_size_depth"]
     hf_fit = {(f.pool.n, f.pool.depth, f.pool.seed): f for f in fits if f.tool == "hapfire"}
@@ -183,7 +186,7 @@ def founder_type():
     for fit in figures()["founder_type"]:
         p = fit.pool; w = pool_weights(p)
         fo, hk = h(fit)
-        arm = fit.kmers.removeprefix("p231_") + ("_global" if fit.normalize == "global" else "")   # unfilt, filt, *_global
+        arm = FT_ARM[fit.kmers] + ("_global" if fit.normalize == "global" else "")   # unfilt, filt, *_global
         regime = f"n{p.n}_{p.founder_type}heavy" if p.founder_type else f"n{p.n}_g{p.gen}"
         rows.append(pd.DataFrame(dict(regime=regime, arm=arm, founder=fo, h=hk, truth=[w.get(f, 0.0) for f in fo],
                                       long_read=[f in LONG_READ for f in fo])))

@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Genomic length share of each context class -- the denominator for "where are they found" (1c of
 sv_selection_key_results). Exact base-pair coverage of Chr1-5 under the SAME first-match rule as
-`_sv_sfs_context.context()`: CDS > UTR > intron (gene & ~exon) > TE > promoter (2 kb upstream,
+`_sv_sfs_context.layers()` (gene models without the TE-derived genes): CDS > UTR > intron (gene & ~exon) > TE > promoter (1 kb upstream,
 strand-aware) > intergenic. Chromosome lengths from the TAIR10 reference used for degeneracy.
 Env: kmate. Writes results/sv_adaptive/context_genome_share.csv (context, bp, share).
 """

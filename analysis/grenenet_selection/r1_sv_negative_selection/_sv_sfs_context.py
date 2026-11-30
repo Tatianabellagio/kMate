@@ -6,8 +6,9 @@ towards rare variants relative to a neutral-ish class IN THE SAME CONTEXT. Here 
 whether insertions show a larger rare-variant excess over SNPs in coding sequence than elsewhere.
 
 Built on the full 231-founder panel:
-  * context: same rules as `_sv_purging_annotate.py`, first match wins
-             CDS > UTR > intron > TE > promoter (<= 1 kb upstream, strand-aware) > intergenic
+  * context: the project's location rule (`lib.locate`), first match wins
+             CDS > UTR > intron > TE > promoter (<= 1 kb upstream, strand-aware) > intergenic;
+             an SV (> 50 bp) is located by its two flanking bases, which both alleles share (`lib.flanks`)
   * classes: SNP and short indel (1-50 bp) -- random 5% of records as references; every insertion
              and deletion record (> 50 bp), as ALLELES and as BUBBLES (alleles of one graph bubble
              merged, carriers = union; `_build_bubble_map.py`). Bubbles are the unit to read --
@@ -23,52 +24,32 @@ import numpy as np, pandas as pd
 import scipy.sparse as sp
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import lib
-import importlib.util
-_s = importlib.util.spec_from_file_location("ann", os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                                                "_sv_purging_annotate.py"))
-ann = importlib.util.module_from_spec(_s); _s.loader.exec_module(ann)
 
-OUT = f"{lib.GEA}/r1_sv_negative_selection/results/sv_adaptive"
+OUT = lib.SV_ADAPTIVE           # the panel version's SV layer (KMATE_PANEL; arch3: results/sv_adaptive)
 SV_BP, KEEP, CALL_MIN, SEED = 50, 0.05, 0.9, 0
-# PROJECT-WIDE promoter window, upstream of the TSS. 1 kb, not 2 kb: the median Arabidopsis gene sits
-# only 863 bp from its nearest upstream neighbour, so a 2 kb window lies inside another gene's body for
-# 73.4% of genes against 54.2% at 1 kb. 1 kb is also what TAIR distributes as its standard upstream set.
-# The GEA classifier (genes/dissection/screen_sig_blocks.py, PROM_BP) uses the same value.
-PROM_BP = 1000
-PRECEDENCE = os.environ.get("CTX_PRECEDENCE", "te_first")
+# The location rule lives in lib (`lib.locate`, one rule for every analysis); these names keep this module's interface.
+PROM_BP, CTX = lib.PROM_BP, lib.LOCATIONS
+PRECEDENCE = os.environ.get("CTX_PRECEDENCE", "te_first")      # "promoter_first": the one ordering choice, flipped
 assert PRECEDENCE in ("te_first", "promoter_first")
-CTX = ["CDS", "UTR", "intron", "TE", "promoter", "intergenic"]
 CLASSES = ["snp", "indel", "ins_allele", "ins_bubble", "del_allele", "del_bubble"]
+flanks = lib.flanks
 
 
 def layers():
-    g = pd.read_csv(lib.TAIR10_GENES_TE, sep="\t", header=None, comment="#",
-                    names=["chrom", "src", "feat", "start", "end", "score", "strand", "frame", "attr"])
-    g = g[g.chrom.isin(lib.CHROMS)]
-    genes = g[g.feat == "gene"]
-    prom = genes.copy()
-    prom["start"] = np.where(genes.strand == "+", genes.start - PROM_BP, genes.end + 1)
-    prom["end"] = np.where(genes.strand == "+", genes.start - 1, genes.end + PROM_BP)
-    return {"CDS": ann.merged(g[g.feat == "CDS"]),
-            "UTR": ann.merged(g[g.feat.isin(["five_prime_UTR", "three_prime_UTR"])]),
-            "exon": ann.merged(g[g.feat == "exon"]), "gene": ann.merged(genes),
-            "TE": ann.merged(g[g.feat == "transposable_element"]), "promoter": ann.merged(prom)}
+    return lib.location_layers()
 
 
 def context(IV, ch, lo, hi):
-    H = {k: ann.hit(v, ch, lo, hi) for k, v in IV.items()}
-    cat = np.full(lo.size, 5, np.int8)
-    # Later assignment wins. CTX_PRECEDENCE flips the ONE ordering choice with no biological
-    # justification: 26% of events called TE also sit in a promoter window, and nothing says TE should
-    # outrank promoter. "te_first" (default, the project rule) assigns promoter then lets TE overwrite;
-    # "promoter_first" does the reverse. Gene body still outranks both either way -- that ordering IS
-    # justified, since disrupting coding sequence outranks sitting upstream of a neighbour.
-    if PRECEDENCE == "promoter_first":
-        cat[H["TE"]] = 3; cat[H["promoter"]] = 4
-    else:
-        cat[H["promoter"]] = 4; cat[H["TE"]] = 3
-    cat[H["gene"] & ~H["exon"]] = 2; cat[H["UTR"]] = 1; cat[H["CDS"]] = 0
-    return cat
+    return lib.location_context(IV, ch, lo, hi, PRECEDENCE == "promoter_first")
+
+
+def locate(IV, ch, pos, rl, al, ref, alt):
+    """Context (index into CTX) of every record: `lib.location_index` on the layers IV."""
+    return lib.location_index(ch, pos, rl, al, ref, alt, promoter_first=PRECEDENCE == "promoter_first", IV=IV)
+
+
+def locate_layers(IV, ch, pos, rl, al, ref, alt):
+    return lib.location_layers_touched(ch, pos, rl, al, ref, alt, IV=IV)
 
 
 def main():
@@ -77,14 +58,14 @@ def main():
     BM = np.load(f"{OUT}/arch3_bubble_map.npz")
     F = {f"{c}_{x}": [] for c in CLASSES for x in CTX}
     for C in lib.CHROMS:
-        base = f"{lib.PROJ}/panel/arch3/{C.lower()}/var_pa_231_arch3_{C.lower()}"
+        base = lib.var_pa_prefix(C)
         meta = np.load(f"{base}.meta.npz", allow_pickle=True)
         pos = meta["pos"].astype(np.int64); rl = meta["ref_len"].astype(np.int64)
         al = meta["alt_len"].astype(np.int64); dl = al - rl
         vp = sp.load_npz(f"{base}.var_pa.npz").tocsc(); vc = sp.load_npz(f"{base}.var_called.npz").tocsc()
         N = vp.shape[0]
         chv = np.full(pos.size, C, dtype=object)
-        ctx = context(IV, chv, pos, pos + np.maximum(rl - 1, 0))
+        ctx = locate(IV, chv, pos, rl, al, meta["ref"], meta["alt"])
         sub = rng.random(pos.size) < KEEP
         # SNPs and indels: record-level
         for cname, m in (("snp", (rl == 1) & (al == 1) & sub),

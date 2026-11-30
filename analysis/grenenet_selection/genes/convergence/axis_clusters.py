@@ -12,7 +12,7 @@ exactly this problem.
 
 So recurrence is counted over correlated CLUSTERS of axes, derived from the data
 rather than assumed: average-linkage hierarchical clustering on 1 - |pearson r| of the
-19 bioclim variables + pc1-3, at the SITE level (31 sites, one climate vector each --
+19 bioclim variables + pc1-3, at the SITE level (30 sites, site 33 excluded, one climate vector each --
 pools within a site share a climate, so pooling would only reweight by plot count).
 
 The PCs are recomputed here exactly as `build_class_matrices.py` does (SVD of the
@@ -23,16 +23,17 @@ scans were actually run on.
 env: kmate.
 """
 from __future__ import annotations
-import os
+import os, sys
 import numpy as np
 import pandas as pd
 from scipy.cluster.hierarchy import linkage, fcluster
 from scipy.spatial.distance import squareform
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-POOLMETA = os.path.abspath(os.path.join(
-    HERE, "..", "..", "common", "results", "pool_matrices",
-    "pool_gen9_nonsnp.meta.csv"))
+sys.path.insert(0, os.path.abspath(os.path.join(HERE, "..", "..")))
+import lib                                                    # noqa: E402
+POOLMETA = f"{lib.POOL_MATRICES}/pool_gen9_nonsnp.meta.csv"      # the panel version's pool table (KMATE_PANEL)
+RES = f"{HERE}/results{lib.VSUF}"
 
 BIOS = [f"bio{i}" for i in range(1, 20)]
 AXES = BIOS + ["pc1", "pc2", "pc3"]
@@ -43,8 +44,9 @@ R_CUT = 0.6
 
 
 def site_climate() -> pd.DataFrame:
-    """31 sites x 22 axes, PCs recomputed as in build_class_matrices.py."""
+    """the gen9 table's gardens (30 under arch3v2: site 33 excluded) x 22 axes, PCs recomputed as in build_class_matrices.py."""
     d = pd.read_csv(POOLMETA)
+    assert not d.site.astype(int).isin(lib.EXCLUDED_SITES).any(), "an excluded site (site 33) is in the pool table"
     S = d.groupby("site")[BIOS].first()
     m = S.to_numpy(float)
     Z = (m - m.mean(0)) / m.std(0, ddof=0)
@@ -84,12 +86,12 @@ def main():
     cl = clusters()
     rows = [(a, cl[a]) for a in AXES]
     df = pd.DataFrame(rows, columns=["axis", "cluster"])
-    os.makedirs(f"{HERE}/results", exist_ok=True)
-    df.to_csv(f"{HERE}/results/axis_clusters.csv", index=False)
+    os.makedirs(RES, exist_ok=True)
+    df.to_csv(f"{RES}/axis_clusters.csv", index=False)
     print(f"{df.cluster.nunique()} clusters at |r| >= {R_CUT}")
     for c, g in df.groupby("cluster", sort=False):
         print(f"  {c:6s} <- {', '.join(g.axis)}")
-    print(f"wrote {HERE}/results/axis_clusters.csv")
+    print(f"wrote {RES}/axis_clusters.csv")
 
 
 if __name__ == "__main__":
