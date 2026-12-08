@@ -563,6 +563,9 @@ def jellyfish_counts_bulk(jf_path: str, kmers: list[bytes]) -> list[int]:
     return [int(x) for x in out]
 
 
+# Upper bound on the allele sequence in one stage-4 chunk (see run_stage4_parallel).
+CHUNK_MAX_BASES = 2_000_000
+
 # Stage-4 settings in each worker (jellyfish hash, k, caps), set by _s4_init.
 _S4: dict = {}
 
@@ -630,9 +633,19 @@ def run_stage4_parallel(bubbles, alleles, combos, jf_path, out_prefix, k,
     n = len(bubbles)
 
     def payloads():
-        for lo in range(0, n, chunk):
-            yield [(bubbles[b][0].chrom, bubbles[b][0].start, bubbles[b][-1].end,
-                    alleles[b], len(combos[b]) == 2) for b in range(lo, min(lo + chunk, n))]
+        # A chunk closes at `chunk` bubbles or CHUNK_MAX_BASES of allele sequence,
+        # whichever comes first: worker memory follows the chunk's k-mers (~235 B
+        # each), and runs of large SV bubbles would otherwise make chunks of GBs.
+        cur, bases = [], 0
+        for b in range(n):
+            cur.append((bubbles[b][0].chrom, bubbles[b][0].start, bubbles[b][-1].end,
+                        alleles[b], len(combos[b]) == 2))
+            bases += sum(len(a) for a in alleles[b])
+            if len(cur) >= chunk or bases >= CHUNK_MAX_BASES:
+                yield cur
+                cur, bases = [], 0
+        if cur:
+            yield cur
 
     header = b"#chromosome\tstart\tend\tunique_kmers\tunique_kmers_overhang\n"
     outs: dict[str, gzip.GzipFile] = {}
@@ -648,7 +661,8 @@ def run_stage4_parallel(bubbles, alleles, combos, jf_path, out_prefix, k,
                 buf = []
                 run_chrom = chrom
                 if chrom is not None and chrom not in outs:
-                    f = gzip.open(f"{out_prefix}_{chrom}_kmers.tsv.gz", "wb", compresslevel=6)
+                    # written under a .partial name, renamed only once every bubble is out
+                    f = gzip.open(f"{out_prefix}_{chrom}_kmers.tsv.gz.partial", "wb", compresslevel=6)
                     f.write(header)
                     outs[chrom] = f
             buf.append(line)
@@ -689,8 +703,17 @@ def run_stage4_parallel(bubbles, alleles, combos, jf_path, out_prefix, k,
     finally:
         for f in outs.values():
             f.close()
+        if done != n:            # failed or interrupted: leave no partial index behind
+            for chrom in outs:
+                try:
+                    os.remove(f"{out_prefix}_{chrom}_kmers.tsv.gz.partial")
+                except OSError:
+                    pass
     if done != n:
         raise RuntimeError(f"stage 4 wrote {done:,} of {n:,} bubbles")
+    for chrom in outs:
+        final = f"{out_prefix}_{chrom}_kmers.tsv.gz"
+        os.replace(final + ".partial", final)
 
 
 # ---------------------------------------------------------------------------
@@ -786,6 +809,10 @@ def main():
                          "node-local disk: on a network filesystem (Lustre, NFS) this step can "
                          "run many times slower. Default: next to --out (<out>_tmp)")
     args = ap.parse_args()
+    if args.chunk_bubbles < 1:
+        ap.error("--chunk-bubbles must be at least 1")
+    if args.progress_every < 1:
+        ap.error("--progress-every must be at least 1")
 
     add_reference = not args.no_add_reference
     k = args.kmer_size
