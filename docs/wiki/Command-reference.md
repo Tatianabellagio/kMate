@@ -34,7 +34,7 @@ Run `kmate <command> --help` for the same information at the terminal.
 | `--var-called` | — | explicit path to `var_called.npz`. Guessed from `--var-pa` if omitted |
 | `--var-meta` | — | explicit path to `meta.npz` |
 | `--reads` | **required** | FASTQ(s) for one pool |
-| `--kmer-db` | — | pre-counted Jellyfish DB from `build-kmer-db`; skips re-scanning the reads |
+| `--kmer-db` | — | pre-counted Jellyfish DB from `build-kmer-db`; skips re-scanning the reads. A panel-only DB is checked against `--kmer-pa-prefix` and refused if it was built for another panel or other chromosomes |
 | `--sample` | **required** | sample name written into the output |
 | `--out` | **required** | output TSV |
 | `--chroms` | `Chr1 Chr2 Chr3 Chr4 Chr5` | chromosomes to process |
@@ -49,7 +49,8 @@ Run `kmate <command> --help` for the same information at the terminal.
 | `--haploblock-eps` | `0.0` | merge haplotypes whose k-mer presence differs by at most this fraction of the unit's k-mers. `0` merges only exactly identical ones |
 | `--max-kmer-cov-mult` | `5.0` | repeat guard: drop k-mers seen more than this multiple of the estimated coverage (never below 1 read). `0` disables. See [Running kMate](Running-kMate#the-repeat-guard---max-kmer-cov-mult-on-by-default) |
 | `--threads` | `4` | threads for k-mer counting |
-| `--hash-size` | `3G` | Jellyfish hash size. Lower it on memory-capped jobs |
+| `--hash-size` | `3G` | Jellyfish hash size, used only with `--count-all-kmers` (it is allocated up front: `3G` takes more than 15 GB) |
+| `--count-all-kmers` | off | when counting reads directly, count every k-mer in the reads instead of only the panel's. Same counts, far more memory; for comparison only |
 
 ### Window options
 
@@ -137,7 +138,9 @@ Used when `--unit bp`, `ld` or `tsv`; ignored for `--unit chrom`.
 | `--reads` | **required** | FASTQ(s) for one pool |
 | `--out` | **required** | output Jellyfish DB |
 | `--threads` | `4` | counting threads |
-| `--hash-size` | `3G` | Jellyfish hash size |
+| `--kmer-pa-prefix` | — | count only this panel's k-mers (Jellyfish `--if`). Same counts for `kmate run`, a fraction of the memory. Writes `<out>.panel.json`, which `kmate run --kmer-db` checks. Recommended |
+| `--chroms` | all found | with `--kmer-pa-prefix`: chromosomes whose k-mers to count |
+| `--hash-size` | auto | Jellyfish hash size, allocated up front. Default: sized from the panel with `--kmer-pa-prefix`, else `3G` (more than 15 GB) |
 
 ---
 

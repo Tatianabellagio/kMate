@@ -36,7 +36,7 @@ import argparse, gc, os, sys, time
 import numpy as np
 from scipy.sparse import load_npz
 from .em_solver import solve_em, haploblock_collapse_indices
-from .kmer_count import count_kmers_in_bam, count_kmers_in_fasta, query_kmer_db
+from .kmer_count import count_kmers_in_bam, count_kmers_in_fasta, query_kmer_db, check_panel_db
 from .block_em import (define_windows, assign_kmers_to_blocks,
                       assign_records_to_blocks, solve_em_per_block,
                       project_blocks_to_records, BlockSpec)
@@ -110,8 +110,10 @@ def _count_and_load_kmer_pa_dense(chrom, kmer_pa_prefix, reads_input, threads,
     the full read pool). When given, this chrom's k-mers are *queried* against
     it instead of re-scanning the reads — the count-once / query-per-chrom path
     that avoids the ~5x redundant read scan across chroms. Counts are identical
-    to the per-chrom count path (same canonical hash). When None, falls back to
-    counting the reads directly (legacy behavior, unchanged).
+    to the per-chrom count path (same canonical hash). A panel-only DB (built
+    with --kmer-pa-prefix) is checked against this chrom's k-mers first. When
+    None, the reads are counted directly, for this chrom's panel k-mers only
+    unless --count-all-kmers (same counts either way).
 
     max_kmer_cov_mult: repeat-contamination guard. A panel k-mer is allele-unique
     and (by index construction) panel-unique, so a single-copy k-mer can be hit at
@@ -137,13 +139,16 @@ def _count_and_load_kmer_pa_dense(chrom, kmer_pa_prefix, reads_input, threads,
 
     t = time.time()
     if kmer_db is not None:
+        check_panel_db(kmer_db, chrom, kmer_index)
         cd = query_kmer_db(kmer_db, list(kmer_index), k=31)
         verb = "query"
     elif isinstance(reads_input, str) and reads_input.endswith(".bam"):
-        cd = count_kmers_in_bam(reads_input, list(kmer_index), k=31, threads=threads, hash_size=hash_size)
+        cd = count_kmers_in_bam(reads_input, list(kmer_index), k=31, threads=threads,
+                                hash_size=hash_size, panel_only=_PANEL_ONLY)
         verb = "count"
     else:
-        cd = count_kmers_in_fasta(reads_input, list(kmer_index), k=31, threads=threads, hash_size=hash_size)
+        cd = count_kmers_in_fasta(reads_input, list(kmer_index), k=31, threads=threads,
+                                  hash_size=hash_size, panel_only=_PANEL_ONLY)
         verb = "count"
     counts = np.array([cd[km] for km in kmer_index], dtype=np.int64)
     print(f"  [{chrom}] {time.time()-t:.0f}s {verb}: nonzero {(counts>0).sum():,}/{K:,}", flush=True)
@@ -183,6 +188,10 @@ def _fmt_cov(cov):
 # _project_with_called_mask reads this so we don't plumb it through every
 # function signature.
 _VAR_CALLED = None  # scipy.sparse, founder × variant; 1 if GT != ./.
+# Count only this chrom's panel k-mers when counting reads directly (jellyfish
+# --if; identical counts, a fraction of the memory). main() clears it for
+# --count-all-kmers.
+_PANEL_ONLY = True
 
 def _project_with_called_mask(var_pa_chrom, h, idx):
     """Project h through var_pa with per-record renormalization by the called mask.
@@ -514,10 +523,13 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--hash-size", default="3G",
-                    help="Initial Jellyfish hash size for k-mer counting "
-                         "(e.g. '3G', '100M'). Auto-grows, so this only sets the "
-                         "starting allocation; lower it (e.g. '100M') for small "
-                         "pools or memory-capped jobs. Production: 3G.")
+                    help="Initial Jellyfish hash size, used only with "
+                         "--count-all-kmers (e.g. '3G', '100M'). The default "
+                         "panel-only count sizes the hash from the panel k-mers.")
+    ap.add_argument("--count-all-kmers", action="store_true",
+                    help="When counting reads directly (no --kmer-db), count every "
+                         "k-mer in the reads instead of only the panel's. Gives the "
+                         "same counts with far more memory; kept for comparison.")
     ap.add_argument("--chroms", nargs="+", default=["Chr1","Chr2","Chr3","Chr4","Chr5"])
     ap.add_argument("--normalize", default="per_founder", choices=["per_founder", "global"],
                     help="EM M-step normalization. 'per_founder' (DEFAULT) divides each founder's "
@@ -640,7 +652,8 @@ def main():
     print(f"  reads: {args.reads}", flush=True)
     t0 = time.time()
 
-    global _VAR_CALLED
+    global _VAR_CALLED, _PANEL_ONLY
+    _PANEL_ONLY = not args.count_all_kmers
     if args.h_only:
         if unit != "chrom":
             sys.exit("ERROR: --h-only is supported in --unit chrom only")

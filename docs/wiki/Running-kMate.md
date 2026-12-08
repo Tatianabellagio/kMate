@@ -86,7 +86,8 @@ panel k-mer observed at all it writes `NaN` and says so. See
 k-mer counting dominates runtime. Count once per pool, query per chromosome:
 
 ```bash
-kmate build-kmer-db --reads R1.fq.gz R2.fq.gz --out pool.jf --threads 8
+kmate build-kmer-db --reads R1.fq.gz R2.fq.gz --out pool.jf --threads 8 \
+    --kmer-pa-prefix panel/kmer_pa/kmer_pa
 
 for CHR in Chr1 Chr2 Chr3 Chr4 Chr5; do
   kmate run \
@@ -126,9 +127,10 @@ mkdir -p "$OUT_DIR"
 # k-mer DB on NODE-LOCAL storage -- see the warning below
 JF_DIR=${SLURM_TMPDIR:-/dev/shm}
 JF=$JF_DIR/$SAMPLE.jf
-trap 'rm -f "$JF"' EXIT
+trap 'rm -f "$JF" "$JF".panel.json' EXIT
 
-kmate build-kmer-db --reads "$R1" "$R2" --out "$JF" --threads 8
+kmate build-kmer-db --reads "$R1" "$R2" --out "$JF" --threads 8 \
+    --kmer-pa-prefix $PANEL/kmer_pa/kmer_pa
 
 for CHR in $CHROMS; do
     OUT=$OUT_DIR/${SAMPLE}_${CHR}.tsv
