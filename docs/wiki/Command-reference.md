@@ -93,6 +93,9 @@ Used when `--unit bp`, `ld` or `tsv`; ignored for `--unit chrom`.
 | `--no-caps` | off | disable the caps above |
 | `--no-add-reference` | off | omit the synthetic all-reference path |
 | `--emit-overhang` | off | also write overhang k-mers |
+| `--workers` | CPUs available | processes for the unique-k-mer step, which dominates the run time on large panels. The output does not depend on it |
+| `--chunk-bubbles` | `2000` | bubbles per work unit of that step |
+| `--progress-every` | `100000` | print that step's progress (bubbles/s, ETA) every this many bubbles |
 | `--jellyfish-threads` | `4` | threads for the reference k-mer count |
 | `--jellyfish-hash` | `100000000` | hash size for it |
 | `--keep-tempfiles` | off | keep intermediates for debugging |

@@ -101,6 +101,10 @@ scratch). The step queries a jellyfish hash of several GB at random; on a shared
 filesystem (Lustre, NFS) it can run many times slower, and kMate prints a warning. The
 135-assembly *Arabidopsis* graph needs about 10 GB there, ~1.3 h and ~50 GB of memory.
 
+The unique-k-mer step runs on `--workers` processes (default: every CPU the job has), so
+request several cores. On a simulated 2.2 Gbp two-haplotype panel (4.6 M bubbles) the whole
+command took 20 min on 16 cores, with a peak of ~49 GB during the reference k-mer count.
+
 This takes the **graph** VCF from Step 1, not the decomposed one: the index is built per
 graph bubble, and a decomposed VCF splits bubbles into overlapping records, which
 `build-index` rejects.
