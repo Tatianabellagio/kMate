@@ -69,8 +69,11 @@ Performance (2 Mb Chr1, 1985 bubbles, 4 threads, jellyfish hash 100M):
   This script (Python):  ~21 s wall, ~846 MB RSS
 
 The dominant bottleneck is Python-level per-kmer iteration in
-select_unique_kmers and enumerate_fwd_kmers. A C extension (or cython) wrapping
-those two loops could likely match PG's speed; not needed for current usage.
+select_unique_kmers and enumerate_fwd_kmers. Stage 4 therefore runs on
+--workers processes in chunks of bubbles, with one `jellyfish query` per chunk
+(output identical to the sequential loop). Simulated 2.2 Gbp two-haplotype
+panel (10.5 M records, 4.64 M bubbles, benchmarks/build_index_scaling): 20 min
+wall on 16 cores (stage 4: 13 min); peak ~49 GB, in the stage-3 jellyfish count.
 """
 from __future__ import annotations
 import argparse
@@ -355,6 +358,18 @@ def select_unique_kmers(
 
     Returns: { allele_idx → ordered list of canonical k-mers chosen }
     """
+    candidates, owners = bubble_candidates(bubble_alleles, k)
+    # query jellyfish on the CANONICAL form (jellyfish was built with -C)
+    genomic = genomic_kmer_counts([canonical(km) for km in candidates])
+    return select_from_counts(candidates, owners, genomic, len(bubble_alleles),
+                              is_biallelic, cap_biallelic, cap_multiallelic, no_caps)
+
+
+def bubble_candidates(bubble_alleles: list[str], k: int) -> tuple[list[bytes], list[int]]:
+    """Steps 1-2a of select_unique_kmers: the k-mers that occur exactly once in
+    exactly one allele of the bubble, in sorted order, with that allele's index.
+    Their genomic counts are looked up separately (one bulk query per chunk of
+    bubbles in the parallel path)."""
     # Step 1: for each allele, count FORWARD k-mer occurrences (within-allele).
     # PG enumerates k-mers via jellyfish mer_dna shift_left which does NOT
     # canonicalize. Canonicalization happens only when looking up the genomic
@@ -377,18 +392,29 @@ def select_unique_kmers(
     # (std::map<jellyfish::mer_dna, ...>); we mirror that by sorting keys
     # lexicographically before populating allele_to_kmers, so the per-allele
     # cap picks the same subset of k-mers.
-    allele_to_kmers: dict[int, list[bytes]] = defaultdict(list)
     # k-mers in exactly one allele (local_count 1), looked up together, in order.
     candidates = [km for km in sorted(occurrences.keys()) if len(occurrences[km]) == 1]
-    # query jellyfish on the CANONICAL form (jellyfish was built with -C)
-    genomic = genomic_kmer_counts([canonical(km) for km in candidates])
-    for km, g in zip(candidates, genomic):
+    return candidates, [occurrences[km][0] for km in candidates]
+
+
+def select_from_counts(
+    candidates: list[bytes],
+    owners: list[int],
+    genomic: list[int],
+    n_alleles: int,
+    is_biallelic: bool,
+    cap_biallelic: int,
+    cap_multiallelic: int,
+    no_caps: bool = False,
+) -> dict[int, list[bytes]]:
+    """Steps 2b-3 of select_unique_kmers, given each candidate's genomic count."""
+    allele_to_kmers: dict[int, list[bytes]] = defaultdict(list)
+    for km, a, g in zip(candidates, owners, genomic):
         if g != 1:
             continue   # k-mer occurs elsewhere → skip
-        allele_to_kmers[occurrences[km][0]].append(km)
+        allele_to_kmers[a].append(km)
 
     # Step 3: round-robin selection up to per-allele cap, with per-bubble total
-    n_alleles = len(bubble_alleles)
     max_kmers = cap_biallelic if is_biallelic else cap_multiallelic
     # Per-bubble total cap: max(nr_paths, 301). nr_paths ≈ n_alleles (we don't
     # have the original path count here; use n_alleles which is conservative)
@@ -459,14 +485,17 @@ class JellyfishCounter:
 
     _CHUNK = 1000
 
-    def __init__(self, fasta_path: str, k: int, hash_size: int = 100_000_000, threads: int = 4, workdir: str | None = None):
+    def __init__(self, fasta_path: str, k: int, hash_size: int = 100_000_000, threads: int = 4,
+                 workdir: str | None = None, start_query: bool = True):
         self.k = k
         self.workdir = workdir or tempfile.mkdtemp(prefix="jf_")
         self.jf_path = os.path.join(self.workdir, "panel.jf")
         self._count(fasta_path, hash_size, threads)
-        cmd = ["jellyfish", "query", "-i", "-l", self.jf_path]
-        print(f"  [jellyfish] {' '.join(cmd)}", file=sys.stderr)
-        self._proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self._proc = None
+        if start_query:
+            cmd = ["jellyfish", "query", "-i", "-l", self.jf_path]
+            print(f"  [jellyfish] {' '.join(cmd)}", file=sys.stderr)
+            self._proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
 
     def _count(self, fasta_path, hash_size, threads):
         cmd = [
@@ -502,9 +531,189 @@ class JellyfishCounter:
         return self.get_counts([kmer])[0]
 
     def close(self) -> None:
-        if self._proc.poll() is None:
+        if self._proc is not None and self._proc.poll() is None:
             self._proc.stdin.close()
             self._proc.wait()
+
+
+def jellyfish_counts_bulk(jf_path: str, kmers: list[bytes]) -> list[int]:
+    """Genome-wide counts for `kmers` (canonical), in order, from one
+    `jellyfish query -i` run over all of them.
+
+    Without -l the hash is memory-mapped, not loaded, so several worker
+    processes querying the same file share one copy in the page cache (keep the
+    file on node-local disk). One process per call: its start-up is negligible
+    against the thousands of bubbles a call covers. The queries go in through a
+    temporary file next to the hash, so only stdout is a pipe (no select loop,
+    no deadlock)."""
+    if not kmers:
+        return []
+    with tempfile.TemporaryFile(dir=os.path.dirname(jf_path) or None) as q:
+        q.write(b"\n".join(kmers) + b"\n")
+        q.seek(0)
+        p = subprocess.run(["jellyfish", "query", "-i", jf_path], stdin=q,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if p.returncode != 0:
+        raise RuntimeError(f"`jellyfish query` on {jf_path} failed (code {p.returncode}): "
+                           f"{p.stderr.decode(errors='replace')[:500]}")
+    out = p.stdout.split()
+    if len(out) != len(kmers):
+        raise RuntimeError(f"`jellyfish query` on {jf_path} answered {len(out)} of "
+                           f"{len(kmers)} k-mers")
+    return [int(x) for x in out]
+
+
+# Upper bound on the allele sequence in one stage-4 chunk (see run_stage4_parallel).
+CHUNK_MAX_BASES = 2_000_000
+
+# Stage-4 settings in each worker (jellyfish hash, k, caps), set by _s4_init.
+_S4: dict = {}
+
+
+def _s4_init(cfg: dict) -> None:
+    _S4.clear()
+    _S4.update(cfg)
+
+
+def _stage4_chunk(payload: list[tuple[str, int, int, list[str], bool]]) -> list[tuple[str, str]]:
+    """Stage 4 for one chunk of bubbles, each (chrom, start, end, allele
+    sequences, is_biallelic): candidates per bubble, one genomic-count query for
+    the whole chunk, then the same selection as select_unique_kmers. Returns
+    (chrom, TSV line) per bubble, in order. The chunk travels with the task, so a
+    worker holds only its own chunk, never the whole panel."""
+    S = _S4
+    k = S["k"]
+    per_bubble = []
+    query: list[bytes] = []
+    for _, _, _, allele_seqs, _ in payload:
+        cands, owners = bubble_candidates(allele_seqs, k)
+        per_bubble.append((cands, owners))
+        query.extend(canonical(km) for km in cands)
+    genomic = jellyfish_counts_bulk(S["jf_path"], query)
+    lines = []
+    pos = 0
+    for (chrom, bstart, bend, allele_seqs, is_biallelic), (cands, owners) in zip(payload, per_bubble):
+        g = genomic[pos:pos + len(cands)]
+        pos += len(cands)
+        selected = select_from_counts(
+            cands, owners, g, len(allele_seqs), is_biallelic,
+            S["cap_biallelic"], S["cap_multiallelic"], S["no_caps"])
+        flat = []
+        for a in sorted(selected.keys()):
+            flat.extend(selected[a])
+        kmers_str = b",".join(flat).decode("ascii") if flat else "nan"
+        lines.append((chrom, f"{chrom}\t{bstart}\t{bend}\t{kmers_str}\tnan\n"))
+    return lines
+
+
+def _fmt_secs(s: float) -> str:
+    s = int(s)
+    return f"{s // 3600}h{(s % 3600) // 60:02d}m" if s >= 3600 else f"{s // 60}m{s % 60:02d}s"
+
+
+def run_stage4_parallel(bubbles, alleles, combos, jf_path, out_prefix, k,
+                        cap_biallelic, cap_multiallelic, no_caps,
+                        workers: int, chunk: int, progress_every: int) -> None:
+    """Stage 4 without --emit-overhang: chunks of bubbles over `workers`
+    processes, written in bubble order. Output is identical to the sequential
+    loop (same selection functions, same order); only the gzip level differs.
+
+    Memory: workers come from a fork server, so they do not inherit this
+    process's panel (forked children copy it page by page as refcounts and the
+    garbage collector touch it: 16 workers OOM-killed a 60 GB job at 2.2 Gbp).
+    Each task carries its own chunk, and at most 2 x workers chunks are in
+    flight, so the extra memory is bounded by the chunk size, not the panel.
+    A worker that dies raises BrokenProcessPool here instead of hanging."""
+    import multiprocessing as mp
+    import time
+    from collections import deque
+    from concurrent.futures import ProcessPoolExecutor
+    cfg = dict(jf_path=jf_path, k=k, cap_biallelic=cap_biallelic,
+               cap_multiallelic=cap_multiallelic, no_caps=no_caps)
+    n = len(bubbles)
+
+    def payloads():
+        # A chunk closes at `chunk` bubbles or CHUNK_MAX_BASES of allele sequence,
+        # whichever comes first: worker memory follows the chunk's k-mers (~235 B
+        # each), and runs of large SV bubbles would otherwise make chunks of GBs.
+        cur, bases = [], 0
+        for b in range(n):
+            cur.append((bubbles[b][0].chrom, bubbles[b][0].start, bubbles[b][-1].end,
+                        alleles[b], len(combos[b]) == 2))
+            bases += sum(len(a) for a in alleles[b])
+            if len(cur) >= chunk or bases >= CHUNK_MAX_BASES:
+                yield cur
+                cur, bases = [], 0
+        if cur:
+            yield cur
+
+    header = b"#chromosome\tstart\tend\tunique_kmers\tunique_kmers_overhang\n"
+    outs: dict[str, gzip.GzipFile] = {}
+    t0 = time.time()
+    done, next_report = 0, progress_every
+
+    def write(lines):
+        run_chrom, buf = None, []
+        for chrom, line in lines + [(None, "")]:
+            if chrom != run_chrom:
+                if buf:
+                    outs[run_chrom].write("".join(buf).encode("ascii"))
+                buf = []
+                run_chrom = chrom
+                if chrom is not None and chrom not in outs:
+                    # written under a .partial name, renamed only once every bubble is out
+                    f = gzip.open(f"{out_prefix}_{chrom}_kmers.tsv.gz.partial", "wb", compresslevel=6)
+                    f.write(header)
+                    outs[chrom] = f
+            buf.append(line)
+
+    def results():
+        if workers <= 1:
+            _s4_init(cfg)
+            for p in payloads():
+                yield _stage4_chunk(p)
+            return
+        with ProcessPoolExecutor(max_workers=workers, mp_context=mp.get_context("forkserver"),
+                                 initializer=_s4_init, initargs=(cfg,)) as ex:
+            pending: deque = deque()
+            try:
+                for p in payloads():
+                    pending.append(ex.submit(_stage4_chunk, p))
+                    if len(pending) >= 2 * workers:
+                        yield pending.popleft().result()
+                while pending:
+                    yield pending.popleft().result()
+            except BaseException:
+                for f in pending:
+                    f.cancel()
+                raise
+
+    try:
+        for lines in results():
+            write(lines)
+            done += len(lines)
+            if done >= next_report or done == n:
+                el = time.time() - t0
+                rate = done / el if el > 0 else 0.0
+                eta = (n - done) / rate if rate > 0 else 0.0
+                print(f"  {done:,}/{n:,} bubbles ({100 * done / n:.1f}%), "
+                      f"{rate:,.0f} bubbles/s, elapsed {_fmt_secs(el)}, ETA {_fmt_secs(eta)}",
+                      file=sys.stderr, flush=True)
+                next_report = done + progress_every
+    finally:
+        for f in outs.values():
+            f.close()
+        if done != n:            # failed or interrupted: leave no partial index behind
+            for chrom in outs:
+                try:
+                    os.remove(f"{out_prefix}_{chrom}_kmers.tsv.gz.partial")
+                except OSError:
+                    pass
+    if done != n:
+        raise RuntimeError(f"stage 4 wrote {done:,} of {n:,} bubbles")
+    for chrom in outs:
+        final = f"{out_prefix}_{chrom}_kmers.tsv.gz"
+        os.replace(final + ".partial", final)
 
 
 # ---------------------------------------------------------------------------
@@ -582,6 +791,14 @@ def main():
     ap.add_argument("--no-caps", action="store_true",
                     help="lift the per-allele biallelic/multiallelic caps AND the "
                          "per-bubble total cap (overhang cap unaffected)")
+    ap.add_argument("--workers", type=int, default=None,
+                    help="processes for the unique-k-mer step (stage 4), which dominates the "
+                         "run time on large panels. Default: the CPUs available to this job. "
+                         "The output does not depend on it. Ignored with --emit-overhang.")
+    ap.add_argument("--chunk-bubbles", type=int, default=2000,
+                    help="bubbles per stage-4 work unit (one jellyfish query per unit)")
+    ap.add_argument("--progress-every", type=int, default=100_000,
+                    help="print stage-4 progress (bubbles/s, ETA) every this many bubbles")
     ap.add_argument("--jellyfish-threads", type=int, default=4)
     ap.add_argument("--jellyfish-hash", type=int, default=100_000_000)
     ap.add_argument("--keep-tempfiles", action="store_true")
@@ -592,10 +809,32 @@ def main():
                          "node-local disk: on a network filesystem (Lustre, NFS) this step can "
                          "run many times slower. Default: next to --out (<out>_tmp)")
     args = ap.parse_args()
+    if args.chunk_bubbles < 1:
+        ap.error("--chunk-bubbles must be at least 1")
+    if args.progress_every < 1:
+        ap.error("--progress-every must be at least 1")
 
     add_reference = not args.no_add_reference
     k = args.kmer_size
     overhang_size = 2 * k
+    if args.workers is None:
+        try:
+            args.workers = len(os.sched_getaffinity(0))
+        except AttributeError:
+            args.workers = os.cpu_count() or 1
+    args.workers = max(1, args.workers)
+    out_dir = os.path.dirname(args.out)
+    if out_dir:
+        os.makedirs(out_dir, exist_ok=True)
+    import time
+    t_run = time.time()
+    t_stage = [time.time()]
+
+    def stage(msg):
+        now = time.time()
+        print(f"{msg}  (previous stage {_fmt_secs(now - t_stage[0])}, "
+              f"total {_fmt_secs(now - t_run)})", file=sys.stderr, flush=True)
+        t_stage[0] = now
 
     print(f"[init] vcf={args.vcf} ref={args.ref} k={k} haploid={args.haploid} "
           f"add_ref={add_reference} no_caps={args.no_caps}", file=sys.stderr)
@@ -603,14 +842,14 @@ def main():
     ref_fasta = pysam.FastaFile(args.ref)
 
     # 1. parse + cluster
-    print("[stage 1] parsing VCF + building bubbles", file=sys.stderr)
+    stage("[stage 1] parsing VCF + building bubbles")
     variants = list(parse_vcf_variants(args.vcf, ref_fasta, k, args.haploid, add_reference))
     print(f"  {len(variants)} variants accepted", file=sys.stderr)
     bubbles = cluster_into_bubbles(variants, k)
     print(f"  {len(bubbles)} bubbles", file=sys.stderr)
 
     # 2. enumerate alleles + write path_segments.fasta (input to jellyfish)
-    print("[stage 2] enumerating alleles + writing path_segments FASTA", file=sys.stderr)
+    stage("[stage 2] enumerating alleles + writing path_segments FASTA")
     if args.tmp_dir:
         os.makedirs(args.tmp_dir, exist_ok=True)
         workdir = tempfile.mkdtemp(prefix="kmate_index_", dir=args.tmp_dir)
@@ -657,11 +896,26 @@ def main():
     print(f"  {segments_fasta}", file=sys.stderr)
 
     # 3. jellyfish count + a `jellyfish query` process holding the hash in memory
-    print("[stage 3] jellyfish count + open query handle", file=sys.stderr)
-    jf = JellyfishCounter(segments_fasta, k, args.jellyfish_hash, args.jellyfish_threads, workdir)
+    stage("[stage 3] jellyfish count + open query handle")
+    jf = JellyfishCounter(segments_fasta, k, args.jellyfish_hash, args.jellyfish_threads, workdir,
+                          start_query=args.emit_overhang)
 
     # 4. per-bubble unique kmer + overhang → emit TSV per chrom
-    print("[stage 4] selecting unique kmers + writing TSV", file=sys.stderr)
+    if not args.emit_overhang:
+        stage(f"[stage 4] selecting unique kmers + writing TSV ({len(bubbles):,} bubbles, "
+              f"{args.workers} workers)")
+        run_stage4_parallel(bubbles, bubble_alleles_all, bubble_unique_combos_all, jf.jf_path,
+                            args.out, k, args.cap_biallelic, args.cap_multiallelic, args.no_caps,
+                            args.workers, args.chunk_bubbles, args.progress_every)
+        jf.close()
+        if not args.keep_tempfiles:
+            import shutil
+            shutil.rmtree(workdir, ignore_errors=True)
+        stage("[done]")
+        return
+
+    # --emit-overhang: the original sequential loop (PanGenie-parity validation only)
+    stage("[stage 4] selecting unique kmers + overhang + writing TSV (sequential)")
     # one TSV per chrom (matching PG's layout)
     per_chrom_out: dict[str, gzip.GzipFile] = {}
     header = b"#chromosome\tstart\tend\tunique_kmers\tunique_kmers_overhang\n"

@@ -4,7 +4,8 @@ Every option, with its default. **Required** options have no default and must be
 
 Run `kmate <command> --help` for the same information at the terminal.
 
-> This page describes kMate 0.1.5 (same options as 0.1.4). 0.1.3 lacks `build-index --tmp-dir`. In 0.1.2, `run`
+> This page describes kMate 0.1.6. 0.1.5 and earlier lack `build-index --workers / --chunk-bubbles /
+> --progress-every`, `build-kmer-db --kmer-pa-prefix / --chroms` and `run --count-all-kmers`. 0.1.3 lacks `build-index --tmp-dir`. In 0.1.2, `run`
 > still accepted `--kmer-weight` and `--emit-af-se` and spelled `--smooth-windows` as
 > `--no-local-only`, and `decompose` had no `--gfa`. `kmate --help` is authoritative for the version you have installed.
 
@@ -34,7 +35,7 @@ Run `kmate <command> --help` for the same information at the terminal.
 | `--var-called` | — | explicit path to `var_called.npz`. Guessed from `--var-pa` if omitted |
 | `--var-meta` | — | explicit path to `meta.npz` |
 | `--reads` | **required** | FASTQ(s) for one pool |
-| `--kmer-db` | — | pre-counted Jellyfish DB from `build-kmer-db`; skips re-scanning the reads |
+| `--kmer-db` | — | pre-counted Jellyfish DB from `build-kmer-db`; skips re-scanning the reads. A panel-only DB is checked against `--kmer-pa-prefix` and refused if it was built for another panel or other chromosomes |
 | `--sample` | **required** | sample name written into the output |
 | `--out` | **required** | output TSV |
 | `--chroms` | `Chr1 Chr2 Chr3 Chr4 Chr5` | chromosomes to process |
@@ -49,7 +50,8 @@ Run `kmate <command> --help` for the same information at the terminal.
 | `--haploblock-eps` | `0.0` | merge haplotypes whose k-mer presence differs by at most this fraction of the unit's k-mers. `0` merges only exactly identical ones |
 | `--max-kmer-cov-mult` | `5.0` | repeat guard: drop k-mers seen more than this multiple of the estimated coverage (never below 1 read). `0` disables. See [Running kMate](Running-kMate#the-repeat-guard---max-kmer-cov-mult-on-by-default) |
 | `--threads` | `4` | threads for k-mer counting |
-| `--hash-size` | `3G` | Jellyfish hash size. Lower it on memory-capped jobs |
+| `--hash-size` | `3G` | Jellyfish hash size, used only with `--count-all-kmers` (it is allocated up front: `3G` takes more than 15 GB) |
+| `--count-all-kmers` | off | when counting reads directly, count every k-mer in the reads instead of only the panel's. Same counts, far more memory; for comparison only |
 
 ### Window options
 
@@ -93,6 +95,9 @@ Used when `--unit bp`, `ld` or `tsv`; ignored for `--unit chrom`.
 | `--no-caps` | off | disable the caps above |
 | `--no-add-reference` | off | omit the synthetic all-reference path |
 | `--emit-overhang` | off | also write overhang k-mers |
+| `--workers` | CPUs available | processes for the unique-k-mer step, which dominates the run time on large panels. The output does not depend on it |
+| `--chunk-bubbles` | `2000` | bubbles per work unit of that step |
+| `--progress-every` | `100000` | print that step's progress (bubbles/s, ETA) every this many bubbles |
 | `--jellyfish-threads` | `4` | threads for the reference k-mer count |
 | `--jellyfish-hash` | `100000000` | hash size for it |
 | `--keep-tempfiles` | off | keep intermediates for debugging |
@@ -134,7 +139,9 @@ Used when `--unit bp`, `ld` or `tsv`; ignored for `--unit chrom`.
 | `--reads` | **required** | FASTQ(s) for one pool |
 | `--out` | **required** | output Jellyfish DB |
 | `--threads` | `4` | counting threads |
-| `--hash-size` | `3G` | Jellyfish hash size |
+| `--kmer-pa-prefix` | — | count only this panel's k-mers (Jellyfish `--if`). Same counts for `kmate run`, a fraction of the memory. Writes `<out>.panel.json`, which `kmate run --kmer-db` checks. Recommended |
+| `--chroms` | all found | with `--kmer-pa-prefix`: chromosomes whose k-mers to count |
+| `--hash-size` | auto | Jellyfish hash size, allocated up front. Default: sized from the panel with `--kmer-pa-prefix`, else `3G` (more than 15 GB) |
 
 ---
 

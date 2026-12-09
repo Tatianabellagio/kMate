@@ -109,8 +109,8 @@ kmate run \
 ```
 
 Both `--*-prefix` options are prefixes: kMate appends `_<CHROM>.kmer_pa.npz` and
-`_<CHROM>.{var_pa,var_called,meta}.npz`. `kmate build-kmer-db` counts a pool's k-mers
-once so `--kmer-db` can query them per chromosome.
+`_<CHROM>.{var_pa,var_called,meta}.npz`. `kmate build-kmer-db --kmer-pa-prefix kmer_pa/kmer_pa`
+counts a pool's panel k-mers once so `--kmer-db` can query them per chromosome.
 
 ### Choosing `--unit`
 

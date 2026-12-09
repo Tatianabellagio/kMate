@@ -13,6 +13,7 @@
 #
 # Usage:  mkdir -p $W && cd $W && cp <repo>/tests/e2e/compare.py . && \
 #         sbatch --export=ALL,KMATE_VERSION=0.1.4,W=$PWD <repo>/tests/e2e/e2e.sbatch
+#         (add KMATE_SDIST=dist/kmate-X.Y.Z.tar.gz to test a built sdist before uploading it)
 #
 # 0.1.3 result (2026-10-05, job 39654836, ~4 h): build-index 1h18 / 24 GB, decompose
 # Chr1 42 min / 8 GB, build-kmer-pa 1h32 / 22 GB, run 2 min / 16 GB. Index identical to
@@ -36,7 +37,8 @@ export CONDA_PKGS_DIRS=/local/job${SLURM_JOB_ID}/pkgs CONDA_SOLVER=libmamba
 [ -x $W/env/bin/kmate ] || /global/home/users/tbellg/miniforge3/bin/mamba create -y -q -p $W/env -c conda-forge -c bioconda \
     python numpy scipy pysam kmer-jellyfish samtools bcftools pip pandas > env.log 2>&1
 export PATH=$W/env/bin:/usr/bin:/bin
-[ -x $W/env/bin/kmate ] || pip install -q "kmate==$V"
+# KMATE_SDIST=<path>: install that sdist instead of PyPI (to check a release before uploading it)
+[ -x $W/env/bin/kmate ] || pip install -q "${KMATE_SDIST:-kmate==$V}"
 kmate --version; python --version
 kmate selftest 2>&1 | tail -1
 

@@ -54,7 +54,8 @@ PASS: kMate is correctly installed and working.
 kmate --version
 ```
 
-Use **0.1.5 or newer**. 0.1.0 cannot count k-mers; 0.1.2 cannot build a panel from a
+Use **0.1.6 or newer** for large genomes (0.1.5 runs `build-index`'s longest step on one core
+and counts every k-mer in the reads). 0.1.0 cannot count k-mers; 0.1.2 cannot build a panel from a
 Cactus pangenome without extra scripts, and its `--haploidize` empties haploid panels;
 0.1.3 returns `NaN` without explanation for very-low-coverage pools; 0.1.3 and 0.1.4
 need Python below 3.13 for `build-index`.

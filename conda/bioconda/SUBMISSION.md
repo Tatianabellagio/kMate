@@ -1,13 +1,15 @@
 # Releasing kMate to PyPI and bioconda
 
-> **STATUS (2026-10-07): 0.1.5.** The recipe in [`meta.yaml`](meta.yaml) pins the sha256
-> of the 0.1.5 sdist uploaded to PyPI. History: 0.1.0 (June) could not count k-mers
+> **STATUS (2026-12-08): 0.1.6.** The recipe in [`meta.yaml`](meta.yaml) pins the sha256
+> of the 0.1.6 sdist uploaded to PyPI. History: 0.1.0 (June) could not count k-mers
 > (`jellyfish` instead of `kmer-jellyfish`); 0.1.2 (2026-09-29) fixed that; 0.1.3 bundles
 > the decomposition scripts, adds `decompose --gfa` and `bcftools`, and fixes
 > `--haploidize` on haploid input; 0.1.4 caps Python below 3.13 (jellyfish bindings),
 > adds `build-index --tmp-dir`, and reports low-evidence fits instead of returning NaN;
 > 0.1.5 drops the jellyfish Python bindings (and with them the Python cap), so a bare
-> install resolves to the newest kMate on the newest Python.
+> install resolves to the newest kMate on the newest Python; 0.1.6 runs build-index's
+> unique-k-mer step on several processes (`--workers`) and counts only panel k-mers in the
+> reads (`--if`), with identical output.
 
 bioconda's `recipes/kmate/meta.yaml` already exists, so each release is a **version
 bump** of that recipe. The recipe fetches the **PyPI sdist** (~170 KB), not the GitHub
@@ -42,6 +44,8 @@ PATH=/tmp/kmate_rel/bin:$PATH python tests/test_haploidize.py
 PATH=/tmp/kmate_rel/bin:$PATH python tests/test_cli_flags.py
 PATH=/tmp/kmate_rel/bin:$PATH python tests/test_low_evidence.py
 PATH=/tmp/kmate_rel/bin:$PATH python tests/test_jellyfish_counter.py
+PATH=/tmp/kmate_rel/bin:$PATH python tests/test_build_index_parallel.py
+PATH=/tmp/kmate_rel/bin:$PATH python tests/test_panel_kmer_count.py
 ```
 
 For a release that changes the panel builders, also run `tests/e2e/` (fresh install,

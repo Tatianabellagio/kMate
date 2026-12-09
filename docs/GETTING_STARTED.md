@@ -58,8 +58,9 @@ silently.
 ## 4. Run kMate on a sample
 
 ```bash
-# count k-mers once, query per chromosome (faster, byte-identical)
-kmate build-kmer-db --reads R1.fq.gz R2.fq.gz --out pool.jf --threads 8
+# count the panel's k-mers once, query per chromosome (faster, byte-identical)
+kmate build-kmer-db --reads R1.fq.gz R2.fq.gz --out pool.jf --threads 8 \
+    --kmer-pa-prefix kmer_pa/kmer_pa
 
 kmate run \
     --kmer-pa-prefix kmer_pa/kmer_pa \
@@ -69,6 +70,13 @@ kmate run \
     --threads 8 --chroms Chr1 \
     --unit chrom --normalize per_founder
 ```
+
+`--kmer-pa-prefix` on `build-kmer-db` makes Jellyfish count only the panel's k-mers
+(`--if`). kMate never reads any other k-mer, so the counts are identical, but the DB no
+longer stores every distinct k-mer of the reads, most of which are sequencing-error
+singletons. Without it, memory grows with genome size and depth (and the default `-s 3G`
+hash alone takes more than 15 GB). A DB built this way answers only for that panel.
+`kmate run` without `--kmer-db` counts panel k-mers only in the same way.
 
 ### Choosing `--unit` — the one decision that matters most
 
