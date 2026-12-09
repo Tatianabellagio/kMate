@@ -10,7 +10,7 @@ package:
 
 source:
   url: https://pypi.io/packages/source/{{ name[0] }}/{{ name }}/{{ name }}-{{ version }}.tar.gz
-  sha256: 7a5e103640af12000ce563d529b967a42403594abf22900ef4590138dea55dd7
+  sha256: 7be23f545e50da4adb11d462e793d4bd52c9c91de2b1c19b872ff7daa25633a1
 
 build:
   noarch: python                       # pure-Python -> one build, no platform matrix
