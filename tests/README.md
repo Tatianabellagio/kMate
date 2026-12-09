@@ -20,6 +20,8 @@ Written 2026-08-24 during the root-level cleanup.
 | `test_haploidize.py` | `haploidize` genotype rules: diploid collapse, haploid pass-through, `--het split` (seconds, no data; `python tests/test_haploidize.py`). |
 | `test_cli_flags.py` | retired options stay gone: `kmate run --kmer-weight` is rejected (seconds, no data). |
 | `test_low_evidence.py` | a fit with no observed k-mers returns NaN cleanly instead of dividing by zero (seconds, no data). |
+| `test_build_index_parallel.py` | build-index's parallel unique-k-mer step: `--workers 1` = `--workers 3` with tiny chunks = the sequential loop; no `.partial` left (seconds; needs `jellyfish`, `samtools`). |
+| `test_panel_kmer_count.py` | panel-only read counting (`--if`) gives the full count's numbers; a panel-only DB refuses other panels or chromosomes (seconds; needs `jellyfish`). |
 | `test_jellyfish_counter.py` | build-index's k-mer counts from the `jellyfish` program (no Python bindings): orientation, N, chunked queries (seconds; needs `jellyfish`). |
 | `test_genomewide_validation.py` | Concatenates per-chromosome `kmer_pa` matrices, counts k-mers in each pool against the full set, runs EM, and compares the result to truth. |
 
